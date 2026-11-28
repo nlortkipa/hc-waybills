@@ -9,6 +9,7 @@ import { useToast } from '../components/toast'
 import { exportShipments } from '../lib/exportShipments'
 import { cx, shiftMonths, tbilisiDay } from '../lib/util'
 import { useLookup } from '../lib/lookup'
+import { WEIGHED_LABEL, weighed } from '../lib/rs'
 import { useDb } from '../api/store'
 import { useUser } from '../session'
 import type { ShipmentStatus } from '../types'
@@ -47,7 +48,7 @@ export function Shipments() {
       if (f !== 'all' && f !== 'active' && f !== 'failed' && s.status !== f) return false
       if (!needle) return true
       const x = L.describe(s)
-      return [s.waybillNumber, x.carrier, x.route, x.driver, x.plate, shipmentState(s).label, x.item].some((v) => v?.toLowerCase().includes(needle))
+      return [s.waybillNumber, x.carrier, x.route, x.driver, x.plate, shipmentState(s).label, weighed(s) ? WEIGHED_LABEL : '', x.item].some((v) => v?.toLowerCase().includes(needle))
     })
   }, [all, q, f, carrier, from, to, L])
 

@@ -3,7 +3,7 @@
  * client cannot skip it. Errors are thrown with the Georgian message shown to the user.
  */
 import { canUseCarrier, resolveRoute, routeLive, routeText } from '../src/lib/route.ts'
-import { akcizUnit, itemAmount, MAX_DEFER_MS, noTransport, plateKey, RS_TRANS_CAR, RS_UNIT_OTHER, RS_VAT_TYPES, rsMissing, rsUnits, shipmentWaybill, waybillDefaults } from '../src/lib/rs.ts'
+import { akcizUnit, itemAmount, MAX_DEFER_MS, noTransport, plateKey, RS_TRANS_CAR, isTonne, RS_UNIT_OTHER, RS_VAT_TYPES, rsMissing, shipmentWaybill, tonne, waybillDefaults, weighed } from '../src/lib/rs.ts'
 import { active, nowIso, phoneKey, shipmentUses, tbilisiStamp, uid } from '../src/lib/util.ts'
 import { SMS_FINAL } from '../src/lib/sms.ts'
 import type {
@@ -28,6 +28,7 @@ import type {
   Truck,
   User,
   WaybillType,
+  WeightMode,
 } from '../src/types.ts'
 import { createHash, randomBytes, randomInt, timingSafeEqual } from 'node:crypto'
 import { IntegrationError, log } from './integrations.ts'
@@ -297,35 +298,26 @@ function dropCarrierRoutes(carrierId: string) {
   for (const r of active(db.get().routes)) if (r.carrierId === carrierId) removeOrRetire('routes', r)
 }
 
-/** Most goods lines on one waybill. */
-const MAX_GOODS = 50
-
 /**
- * The goods lines of a route, checked. Each is sent as written (filled from the product list or
- * typed in): RS.ge requires a name, bar code and unit on every line. Price ≥ 0, VAT 0/1/2, quantity > 0.
- * A unit or excise code RS.ge no longer lists is accepted only on a line the route already had.
+ * The goods line of a route, checked: one product, in tonnes (whatever unit is sent). It is sent as
+ * written (filled from the product list or typed in): RS.ge requires a name and bar code on it.
+ * Price ≥ 0, VAT 0/1/2, quantity > 0. An excise code RS.ge no longer lists is accepted only if the
+ * route already had it.
  */
 function parseItems(raw: unknown, prev: ShipmentItem[] = []): ShipmentItem[] {
   const rs = rsView()
   const list = Array.isArray(raw) ? (raw as Record<string, unknown>[]) : []
-  if (!list.length) fail('დაამატე მინიმუმ ერთი პროდუქტი')
-  if (list.length > MAX_GOODS) fail(`ერთ ზედნადებზე მაქსიმუმ ${MAX_GOODS} პროდუქტია`)
-  const units = rsUnits(rs)
-  const codes = new Set<string>()
+  if (!list.length) fail('მიუთითე პროდუქტი')
+  if (list.length > 1) fail('მარშრუტზე მხოლოდ ერთი პროდუქტი შეიძლება')
+  const { unitId, unitTxt } = tonne(rs)
   return list.map((x) => {
     const name = str(x?.name)
     const barCode = str(x?.barCode)
-    const unitId = num(x?.unitId, RS_UNIT_OTHER)
-    const unitTxt = unitId === RS_UNIT_OTHER ? str(x?.unitTxt) : (units.find((u) => u.id === unitId)?.name ?? str(x?.unitTxt))
     const label = name || barCode || 'პროდუქტი'
     if (!barCode) fail(`„${label}“: ჩაწერე შტრიხკოდი — RS.ge მას ყველა პროდუქტზე ითხოვს`)
     if (!name) fail(`„${label}“: ჩაწერე დასახელება`)
     if (name.length > 250 || barCode.length > 50) fail(`„${label}“: დასახელება ან შტრიხკოდი ძალიან გრძელია`)
     const was = prev.find((y) => y.barCode.toLowerCase() === barCode.toLowerCase())
-    if (!units.some((u) => u.id === unitId) && was?.unitId !== unitId) fail(`„${label}“: აირჩიე საზომი ერთეული`)
-    if (!unitTxt) fail(`„${label}“: ჩაწერე ერთეულის დასახელება`)
-    if (codes.has(barCode.toLowerCase())) fail(`„${label}“: ეს შტრიხკოდი ზედნადებზე ორჯერ არის`)
-    codes.add(barCode.toLowerCase())
     const price = x?.price === '' || x?.price == null ? NaN : Number(x.price)
     if (!(price >= 0)) fail(`„${label}“: შეიყვანე ფასი (0 ან მეტი)`)
     const vatType = ([0, 1, 2] as const).find((v) => v === Number(x?.vatType))
@@ -344,8 +336,9 @@ function parseItems(raw: unknown, prev: ShipmentItem[] = []): ShipmentItem[] {
     if (aId && !akciz && !kept) fail(`„${label}“: აქციზის კოდი ვერ მოიძებნა — აირჩიე სიიდან`)
     // As on RS.ge's form, excise goods go under their excise goods code.
     if (akciz && akciz.code.toLowerCase() !== barCode.toLowerCase()) fail(`„${label}“: აქციზური საქონლის შტრიხკოდი მისი აქციზის კოდია (${akciz.code})`)
+    // RS.ge fixes an excise line's unit to its code's: only codes measured in tonnes fit.
     const fixed = akciz && akcizUnit(rs, akciz)
-    if (fixed && (fixed.unitId !== unitId || (unitId === RS_UNIT_OTHER && fixed.unitTxt !== unitTxt))) fail(`„${label}“: აქციზური საქონლის ერთეული მისი აქციზის ერთეულია (${fixed.unitTxt})`)
+    if (fixed && !isTonne(fixed)) fail(`„${label}“: ამ აქციზის კოდის ერთეულია ${fixed.unitTxt} — მარშრუტზე მხოლოდ ტონაა`)
     const excise = aId ? { aId, aTitle: akciz ? `${akciz.code} · ${akciz.title}` : (kept!.aTitle ?? String(aId)) } : {}
     return { name, barCode, unitId, unitTxt, price: Math.round(price * 10000) / 10000, ...(amount != null && { amount }), vatType: vatType!, ...excise, quantity, ...(quantityExt > 0 && { quantityExt }) }
   })
@@ -524,46 +517,39 @@ const productCreds = () => storedCreds() ?? fail('ჯერ დაუკავ�
 
 async function saveProduct(input: Product, prev: Product | undefined): Promise<Product> {
   productCreds()
-  const rs = rsView()
-  const unitId = Number(input.unitId)
+  // Every product is in tonnes, whatever unit is sent.
+  const { unitId, unitTxt } = tonne(rsView())
   const barCode = str(input.barCode)
-  const price = str(input.price) === '' ? NaN : Number(input.price)
-  const vatType = ([0, 1, 2] as const).find((v) => v === Number(input.vatType))
   const p: Product = {
     id: barCode,
     name: str(input.name),
     barCode,
     unitId,
-    unitTxt: unitId === RS_UNIT_OTHER ? str(input.unitTxt) : (rsUnits(rs).find((u) => u.id === unitId)?.name ?? ''),
+    unitTxt,
     // The excise code isn't edited here: a product keeps the one RS.ge has.
     aId: prev?.aId ?? 0,
-    price: Math.round(price * 10000) / 10000,
-    vatType: vatType!,
   }
   if (!p.barCode) fail('შეიყვანე საქონლის კოდი')
   if (!p.name) fail('შეიყვანე საქონლის დასახელება')
   // RS.ge knows a product only by its bar code: a new code is added there and the old one deleted.
   const renamed = !!prev && prev.barCode !== p.barCode
   if (renamed && prev!.barCode.toLowerCase() === p.barCode.toLowerCase()) fail('კოდში მხოლოდ ასოების ზომის შეცვლა შეუძლებელია')
-  if (!(unitId > 0) || !p.unitTxt) fail(unitId === RS_UNIT_OTHER ? '„სხვა“ ერთეულისთვის შეიყვანე ერთეულის დასახელება' : 'აირჩიე ზომის ერთეული')
-  if (!(price >= 0)) fail('შეიყვანე ერთეულის თანხა (0 ან მეტი)')
-  if (vatType == null) fail('აირჩიე დაბეგვრა')
   const key = p.barCode.toLowerCase()
   if ((!prev || renamed) && rsCache.products().some((x) => x !== prev && x.barCode.toLowerCase() === key)) fail('ამ კოდით პროდუქტი უკვე არსებობს')
-  // Price and VAT type are stored here only: RS.ge is written to when what it keeps changed.
+  // RS.ge is written to only when something changed.
   if (!prev || renamed || prev.name !== p.name || prev.unitId !== p.unitId || prev.unitTxt !== p.unitTxt) {
     // A code already on RS.ge (added on the portal since the list was read) is overwritten there, as on the portal.
     await rsge.saveBarCode({ ...p, aId: p.aId ?? 0 }).catch((e: Error) => fail(e.message, 502))
     // RS.ge answers "saved" even when it drops the code, so only what it reads back counts.
     const got = await rsge.barCode(p.barCode).catch((e: Error) => fail(`RS.ge-მ შენახვა დაადასტურა, მაგრამ შემოწმება ვერ მოხერხდა: ${e.message}`, 502))
     await rsCache.loadProducts().catch(() => {})
-    if (!got) fail(`RS.ge-მ კოდი „${p.barCode}“ არ შეინახა — სავარაუდოდ ის უკვე სხვა გადამხდელს აქვს რეგისტრირებული. გამოიყენე სხვა, უნიკალური კოდი.`, 502)
+    // RS.ge's service won't add a code another taxpayer already uses (its portal will), but it
+    // overwrites one already on this taxpayer's list: added on the portal, the product is editable here.
+    if (!got) fail(`rs.ge-მ კოდი ${p.barCode} ვერ დაამატა. სცადე ამ პროდუქტის დამატება rs.ge-ს საიტზე.`, 502)
     if (got!.name !== p.name || got!.unitId !== p.unitId) fail('RS.ge-მ ცვლილება არ შეინახა — სცადე თავიდან ან შეცვალე RS.ge-ს პორტალზე.', 502)
   }
-  db.productPrices.set(p.barCode, p.price!, p.vatType!)
   if (renamed) {
     // Waybills and routes keep their own copy of the goods, so the old code can go.
-    db.productPrices.remove([prev!.barCode])
     const dropped = await rsge.deleteBarCode(prev!.barCode).then(
       () => true,
       () => false,
@@ -578,12 +564,11 @@ async function removeProduct(id: string) {
   productCreds()
   const p = rsCache.products().find((x) => x.id === id) ?? fail('ჩანაწერი ვერ მოიძებნა', 404)
   await rsge.deleteBarCode(p.barCode).catch((e: Error) => fail(e.message, 502))
-  db.productPrices.remove([p.barCode])
   await rsCache.loadProducts().catch(() => {})
 }
 
 /**
- * Deletes every product, here and on RS.ge (RS.ge has no "delete all": each code is deleted on its
+ * Deletes every product on RS.ge (RS.ge has no "delete all": each code is deleted on its
  * own). The list is read from RS.ge first, so codes added on the portal go too. Codes RS.ge still
  * lists afterwards are counted as not deleted.
  */
@@ -596,7 +581,6 @@ export function clearProducts(user: User) {
     const left = await rsCache.loadProducts().catch((e: Error) => fail(`წაშლის შემდეგ RS.ge-დან სია ვერ წაიკითხა: ${e.message}`, 502))
     const kept = new Set(left.map((p) => p.barCode.toLowerCase()))
     const gone = list.filter((p) => !kept.has(p.barCode.toLowerCase()))
-    db.productPrices.remove(gone.map((p) => p.barCode))
     return { deleted: gone.length, failed: left.length }
   })
 }
@@ -904,6 +888,12 @@ export interface NewShipmentInput {
    * route's (or, on the same route, the waybill's) as they are.
    */
   quantities?: number[]
+  /**
+   * On an edit: what `quantities` are. 'estimated' (the default) or 'real': the weight the truck
+   * actually carried, typed after weighing. Either way RS.ge is corrected; the scale only while the
+   * truck isn't weighed (after that it can't change the order, docs/scale-api.md).
+   */
+  weightMode?: WeightMode
 }
 
 /**
@@ -918,7 +908,8 @@ async function parseShipment(body: Partial<NewShipmentInput>, user: User, prev?:
   if (!canUseCarrier(user, route.carrierId)) fail('ოპერატორს შეუძლია მხოლოდ მისთვის მინიჭებული კარიერების გამოყენება', 403)
   const input = { carrierId: route.carrierId, routeId: route.id, driverId: str(body.driverId), truckId: str(body.truckId) }
   const same = !!prev?.rsWaybillId && prev.routeId === route.id && prev.items.length > 0
-  if (!same && !route.goods?.length) fail('ამ მარშრუტზე პროდუქტები ჯერ არ არის მითითებული — მიმართე ადმინისტრატორს')
+  if (!same && !route.goods?.length) fail('ამ მარშრუტზე პროდუქტი ჯერ არ არის მითითებული — მიმართე ადმინისტრატორს')
+  if (!same && route.goods.length > 1) fail('ამ მარშრუტზე ერთზე მეტი პროდუქტია — ადმინისტრატორმა უნდა დატოვოს ერთი')
   // Always შიდა გადაზიდვა.
   const kept = same && prev!.waybill ? { ...prev!.waybill, type: 1 as const, buyerTin: '', buyerName: '', buyerForeign: false } : undefined
   const content = withQuantities(routeContent(route, prev, kept && { items: prev!.items, waybill: kept }), body.quantities)
@@ -935,7 +926,8 @@ async function parseShipment(body: Partial<NewShipmentInput>, user: User, prev?:
  * as they are now. A planned start already set on the shipment stays while it is ahead.
  */
 function routeContent(route: CarrierRoute, prev: Pick<Shipment, 'waybill'> | undefined, kept?: { items: ShipmentItem[]; waybill: ShipmentWaybill }) {
-  const items = kept?.items ?? route.goods.map((g) => ({ ...g }))
+  // The route's line in tonnes, even on a route saved before the unit was fixed.
+  const items = kept?.items ?? route.goods.map((g) => ({ ...g, ...tonne(rsView()) }))
   const quantity = Math.round(items.reduce((a, i) => a + i.quantity, 0) * 1000) / 1000
   const { beginAt: _b, ...rest } = kept?.waybill ?? waybillDefaults(route)
   const beginAt = prev?.waybill?.beginAt && Date.parse(prev.waybill.beginAt) > Date.now() ? prev.waybill.beginAt : undefined
@@ -1056,8 +1048,8 @@ export const shipments = {
       status: 'uploading',
       rs: { status: 'pending' },
       sms: { status: 'pending' },
-      // Sent to its route's scale once RS.ge numbers the waybill.
-      scale: { status: 'pending' },
+      // Not sent to the scale by itself: once RS.ge numbers the waybill, the user sends it (სასწორზე გაგზავნა).
+      scale: { status: 'skipped' },
       events: [{ at: nowIso(), level: 'info', message: 'მოთხოვნილია ზედნადების ატვირთვა' }],
     }
     db.put('shipments', s)
@@ -1117,7 +1109,22 @@ export const shipments = {
       fail('უცნობია, შეინახა თუ არა წინა მცდელობამ ზედნადები RS.ge-ზე — ჯერ დააჭირე „ხელახლა ცდას“')
     const active = s.status === 'uploaded'
     const onRs = !!s.rsWaybillId
-    const x = await parseShipment(body, user, s)
+    // Weighed (by the scale, or corrected with the real weight): the weight is final. Its quantities,
+    // their kind and the route (whose goods they are) stay; the driver and truck may still change.
+    const final = weighed(s)
+    if (final) {
+      if (str(body.routeId) !== s.routeId) fail('აწონილ ზედნადებზე მარშრუტს ვერ შეცვლი')
+      const typed = body.quantities
+      if (
+        typed != null &&
+        (!Array.isArray(typed) || typed.length !== s.items.length || typed.some((q, k) => Math.round(num(q, NaN) * 1000) / 1000 !== s.items[k].quantity))
+      )
+        fail('აწონილ ზედნადებზე წონას ვერ შეცვლი')
+    }
+    const weightMode: WeightMode = final ? (s.weightMode ?? 'estimated') : body.weightMode === 'real' ? 'real' : 'estimated'
+    // The real weight is known only once the truck has left: an active or completed waybill.
+    if (weightMode === 'real' && !(active && onRs)) fail('რეალურ წონას მხოლოდ აქტიურ ან დასრულებულ ზედნადებზე შეიყვან')
+    const x = { ...(await parseShipment(body, user, s)), weightMode }
     if (active && s.waybill && x.waybill.type !== s.waybill.type) fail('აქტიურ ზედნადებზე ტიპს ვერ შეცვლი (RS.ge)')
     // An active waybill keeps the start RS.ge has.
     if (active) {
@@ -1128,6 +1135,7 @@ export const shipments = {
     const next: Shipment = { ...s, ...x }
     const payload = buildWaybill(db.get(), next)
     const changes = describeEdit(db.get(), s, x)
+    const modeNote = weightMode === 'real' && !final ? ' (რეალური წონა)' : ''
     if (!onRs) {
       patch(id, () => ({ ...x, rsWaybill: payload }), { level: 'info', message: `რეისი შეიცვალა${changes.length ? ` — ${changes.join('; ')}` : ''}` })
       return
@@ -1168,15 +1176,42 @@ export const shipments = {
     // RS.ge has the waybill: what was typed isn't kept (store.ts drops it), RS.ge's copy is shown.
     patch(id, (y) => ({ ...x, rsWaybill: payload, items: sentItems({ ...y, ...x }, payload) }), {
       level: 'success',
-      message: `${message}${changes.length ? ` — ${changes.join('; ')}` : ''}`,
+      message: `${message}${modeNote}${changes.length ? ` — ${changes.join('; ')}` : ''}`,
     })
     // The new driver (or the same one, with another truck) of an active waybill gets it by SMS.
     if (active && !closed && x.driverId && (x.driverId !== s.driverId || x.truckId !== s.truckId)) {
       patch(id, () => ({ sms: { status: 'pending' } }))
       void shipments.run(id)
     }
-    // The scale gets the corrected order (driver, truck, goods, estimated weight) until the truck is weighed.
-    if (active && scaleSent(stored(id).scale)) void sendToScale(id, 'U')
+    // The scale gets the corrected order (driver, truck, goods, weight) until the truck is weighed. A
+    // weighed order can't change there: a U would start a second order and weighing (docs/scale-api.md).
+    const sc = stored(id).scale
+    // An I the scale refused never made an order there: the corrected one goes as I again, not U.
+    // Nothing goes to the scale once the waybill was weighed.
+    if (active && !final && scaleSent(sc)) void sendToScale(id, sc!.status === 'failed' && sc!.action === 'I' ? 'I' : 'U')
+    else if (active && scaleWeighed(sc))
+      patch(id, () => ({}), { level: 'info', message: 'სასწორზე შეკვეთა არ განახლდა — მანქანა უკვე აწონილია და სასწორი აწონილ შეკვეთას ვეღარ ცვლის' })
+  },
+
+  /**
+   * Sends the shipment to its route's scale (სასწორზე გაგზავნა): nothing goes there by itself, the user
+   * decides once RS.ge has numbered the waybill. Only a shipment with one goods line: the scale weighs
+   * one product per truck.
+   */
+  async sendScale(id: string, user: User) {
+    // The order is built from RS.ge's copy (goods, buyer): read it first when none is held yet, as
+    // right after the waybill got its number.
+    const s = await current(id, user)
+    noReport(user)
+    if (s.status !== 'uploaded' || !s.waybillNumber) fail('ზედნადებს ჯერ ნომერი არ აქვს')
+    if (s.waybillState === 'cancelled') fail('გაუქმებულ ზედნადებს სასწორზე ვერ გაგზავნი')
+    if (!s.driverId) fail('ტრანსპორტირების გარეშე ზედნადები სასწორზე არ იგზავნება')
+    if (s.items.length > 1) fail('რამდენიმე პროდუქტიან რეისს სასწორზე ვერ გაგზავნი')
+    if (weighed(s)) fail('ზედნადები უკვე აწონილია — სასწორზე ვეღარ გაიგზავნება')
+    const sc = s.scale
+    // A send cut off by a restart is left 'running' with no action: it may go again.
+    if (sc?.action || sc?.status === 'ok' || scaleBusy.has(id)) fail('რეისი სასწორზე უკვე გაიგზავნა')
+    await sendToScale(id, 'I')
   },
 
   /** Sends the shipment to the scale again after it failed (the same action as the one that failed). */
@@ -1186,6 +1221,7 @@ export const shipments = {
     const sc = s.scale
     if (sc?.status !== 'failed') return fail('სასწორზე გაგზავნა არ არის ჩავარდნილი')
     if (!s.waybillNumber) fail('ზედნადებს ჯერ ნომერი არ აქვს')
+    if (weighed(s)) fail('ზედნადები უკვე აწონილია — სასწორზე ვეღარ გაიგზავნება')
     await sendToScale(id, sc.action ?? 'I')
   },
 
@@ -1354,8 +1390,7 @@ function resumePipelines() {
         (s) =>
           s.status === 'uploading' ||
           s.sms.status === 'running' ||
-          (s.status === 'uploaded' && s.sms.status === 'pending') ||
-          (s.status === 'uploaded' && !!s.waybillNumber && (s.scale?.status === 'pending' || s.scale?.status === 'running')),
+          (s.status === 'uploaded' && s.sms.status === 'pending'),
       )
       .map((s) => shipments.run(s.id).catch(() => {})),
   )
@@ -1460,8 +1495,6 @@ function reconcile(id: string, prev: RsRemoteWaybill | undefined, w: RsRemoteWay
   }
   if (!s.waybillNumber && w.number) {
     patch(id, () => ({ waybillNumber: w.number }))
-    // Numbered only now (sent to the transporter first): the scale gets it.
-    if (s.scale?.status === 'pending') void shipments.run(id)
   }
   // Cancelled on the rs.ge portal: the order leaves the scale, unless the truck was weighed already.
   if (w.status === -2 && scaleSent(s.scale)) void sendToScale(id, 'D')
@@ -1546,12 +1579,10 @@ async function runPipeline(id: string) {
     }
   }
 
-  // 2. SMS to driver, 3. the order to the scale. Neither waits for the other to succeed.
+  // 2. SMS to driver. The scale isn't sent to from here: the user sends it (shipments.sendScale).
   s = stored(id)
   if (s.status !== 'uploaded') return
   await smsStep(id)
-  const sc = stored(id).scale
-  if (stored(id).waybillNumber && (sc?.status === 'pending' || sc?.status === 'running')) await sendToScale(id, 'I')
 }
 
 /** The driver's SMS (a waybill without transport has none). */
@@ -1575,6 +1606,9 @@ async function smsStep(id: string) {
 
 /** Whether the scale holds an order for the shipment that may still change: sent (or refused), not weighed, not removed. */
 const scaleSent = (sc: ScaleState | undefined) => !!sc && (sc.status === 'ok' || sc.status === 'failed') && sc.action !== 'D' && sc.weight == null
+
+/** Whether the scale holds the shipment's order and has weighed the truck: the order can't change there any more. */
+const scaleWeighed = (sc: ScaleState | undefined) => !!sc && sc.action !== 'D' && sc.weight != null
 
 /** Shipments whose order is being sent to the scale now (in this process). */
 const scaleBusy = new Set<string>()
@@ -1680,12 +1714,13 @@ async function sendToScale(id: string, action: ScaleAction): Promise<void> {
     const error = await sendOrder(target, order, id)
     if (error) return failed(error, action)
     const q = order.quantity
-    patch(id, (y) => ({ scale: { ...y.scale, status: 'ok', action: act, scaleId: target.id, error: undefined, at: nowIso(), ...(act !== 'D' && { estimated: q }) } }), {
+    const mode: WeightMode = s.weightMode ?? 'estimated'
+    patch(id, (y) => ({ scale: { ...y.scale, status: 'ok', action: act, scaleId: target.id, error: undefined, at: nowIso(), ...(act !== 'D' && { estimated: q, sentMode: mode }) } }), {
       level: 'success',
       message:
         act === 'D'
           ? `შეკვეთა №${order.docEntry} მოიხსნა სასწორიდან „${target.code}“`
-          : `სასწორს „${target.code}“ ${act === 'U' ? 'განუახლდა' : 'გაეგზავნა'} შეკვეთა №${order.docEntry} — სავარაუდო წონა ${tonnes(q)}`,
+          : `სასწორს „${target.code}“ ${act === 'U' ? 'განუახლდა' : 'გაეგზავნა'} შეკვეთა №${order.docEntry} — ${mode === 'real' ? 'რეალური' : 'სავარაუდო'} წონა ${tonnes(q)}`,
     })
   } finally {
     scaleBusy.delete(id)
@@ -1730,10 +1765,60 @@ export function receiveWeight(authorization: string | undefined, body: unknown) 
   const sc = s!.scale
   patch(s!.id, (y) => ({ scale: { ...(y.scale ?? { status: 'ok' as const }), weight, weighedAt: nowIso() } }), {
     level: 'success',
-    message: `სასწორმა დააბრუნა რეალური წონა: ${weight} კგ${sc?.estimated != null ? ` (სავარაუდო ${tonnes(sc.estimated)})` : ''}${sc?.weight != null ? ` — წინა: ${sc.weight} კგ` : ''}`,
+    message: `სასწორმა დააბრუნა რეალური წონა: ${weight} კგ${sc?.estimated != null ? ` (${sc.sentMode === 'real' ? 'გაგზავნილი' : 'სავარაუდო'} ${tonnes(sc.estimated)})` : ''}${sc?.weight != null ? ` — წინა: ${sc.weight} კგ` : ''}`,
   })
   log({ service: 'Scale', direction: 'in', endpoint, request, response: { http: 200, ok: true }, ok: true, durationMs: Date.now() - started, shipmentId: s!.id })
   return { ok: true }
+}
+
+/** Who a real weight posted to /api/weight acts as: an admin, so it may correct any carrier's waybill. */
+const WEIGHT_API_USER: User = { id: 'weight-api', firstName: 'Weight', lastName: 'API', phone: '', email: '', role: 'admin' }
+
+/**
+ * A real weight from another service (POST /api/weight, open to anyone: no key):
+ * { waybillNumber | waybillId, weight, unit? }. It does what a user does on the edit form with
+ * რეალური წონა: the waybill is corrected on RS.ge to that weight (and the scale's order with it, while
+ * the truck hasn't been weighed there), and the shipment counts as weighed from then on.
+ * waybillNumber is RS.ge's waybill number (the scale's DocEntry), waybillId RS.ge's internal ID.
+ * weight is in kilograms unless unit is "t"; the waybill holds tonnes. The field names are provisional
+ * until the real service's are known.
+ */
+export async function receiveRealWeight(body: unknown) {
+  const started = Date.now()
+  const b = (body ?? {}) as Record<string, unknown>
+  const number = str(b.waybillNumber)
+  const rsId = str(b.waybillId)
+  const unit = str(b.unit).toLowerCase() || 'kg'
+  const raw = b.weight
+  const request = { waybillNumber: number || undefined, waybillId: rsId || undefined, weight: raw, unit }
+  const endpoint = 'POST /api/weight'
+  let shipmentId: string | undefined
+  const done = (ok: boolean, response: Record<string, unknown>) => log({ service: 'Scale', direction: 'in', endpoint, request, response, ok, durationMs: Date.now() - started, shipmentId })
+  const refuse = (status: number, message: string): never => {
+    done(false, { http: status, error: message })
+    throw new HttpError(status, message)
+  }
+  if (!number && !rsId) refuse(400, 'waybillNumber or waybillId is required')
+  if (unit !== 'kg' && unit !== 't') refuse(400, 'unit must be "kg" or "t"')
+  const weight = typeof raw === 'number' ? raw : Number(str(raw).replace(',', '.'))
+  if (str(raw) === '' || !Number.isFinite(weight) || weight <= 0) refuse(400, 'weight must be a number above 0')
+  const s = db.get().shipments.find((x) => (number ? x.waybillNumber === number : String(x.rsWaybillId ?? '') === rsId))
+  if (!s) refuse(404, `No shipment with waybill ${number ? `number ${number}` : `ID ${rsId}`}`)
+  shipmentId = s!.id
+  if (s!.items.length !== 1) refuse(409, 'The waybill has several goods lines: one weight cannot be applied')
+  // Weighed already (by the scale, or corrected with the real weight): its weight is final, as on the edit form.
+  if (weighed(s!)) refuse(409, 'The waybill is already weighed: its weight cannot change')
+  const tonnes = Math.round((unit === 'kg' ? weight / 1000 : weight) * 1000) / 1000
+  if (!(tonnes > 0)) refuse(400, 'weight rounds to 0 t')
+  try {
+    // As the edit form sends it: the same route, driver and truck, the real weight as the quantity.
+    await shipments.edit(s!.id, { routeId: s!.routeId, driverId: s!.driverId, truckId: s!.truckId, quantities: [tonnes], weightMode: 'real' }, WEIGHT_API_USER)
+  } catch (e) {
+    const status = e instanceof HttpError ? e.status : 500
+    refuse(status === 500 ? 502 : status, (e as Error).message)
+  }
+  done(true, { http: 200, ok: true, quantity: tonnes })
+  return { ok: true, shipmentId, waybillNumber: s!.waybillNumber, quantity: tonnes }
 }
 
 /**

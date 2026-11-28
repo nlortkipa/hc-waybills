@@ -42,13 +42,12 @@ type Types = {
   /** The insertion-order column, with its leading comma; '' when the database has its own (SQLite). */
   seq: string
   int: string
-  real: string
   /** After each CREATE TABLE (…). */
   tail: string
 }
 
 /** Tables holding one JSON record per row; `seq` is the order they were added in. */
-const TABLES = ({ key, text, seq, int, real, tail }: Types) => `
+const TABLES = ({ key, text, seq, int, tail }: Types) => `
   CREATE TABLE IF NOT EXISTS meta (key ${key} PRIMARY KEY, value ${text} NOT NULL)${tail};
   CREATE TABLE IF NOT EXISTS carriers (id ${key} PRIMARY KEY, data ${text} NOT NULL${seq})${tail};
   CREATE TABLE IF NOT EXISTS routes (id ${key} PRIMARY KEY, data ${text} NOT NULL${seq})${tail};
@@ -62,7 +61,7 @@ const TABLES = ({ key, text, seq, int, real, tail }: Types) => `
   CREATE TABLE IF NOT EXISTS logs (id ${key} PRIMARY KEY, at ${key} NOT NULL, shipment_id ${key}, data ${text} NOT NULL${seq})${tail};
   CREATE TABLE IF NOT EXISTS sessions (token_hash ${key} PRIMARY KEY, user_id ${key} NOT NULL, created_at ${int} NOT NULL, last_used_at ${int} NOT NULL)${tail};
   CREATE INDEX IF NOT EXISTS sessions_user ON sessions (user_id);
-  CREATE TABLE IF NOT EXISTS product_prices (bar_code ${key} PRIMARY KEY, price ${real} NOT NULL, vat_type INTEGER NOT NULL)${tail};
+  DROP TABLE IF EXISTS product_prices;
   CREATE TABLE IF NOT EXISTS login_codes (key ${key} PRIMARY KEY, data ${text} NOT NULL, expires ${int} NOT NULL)${tail};
   CREATE TABLE IF NOT EXISTS locks (id ${key} PRIMARY KEY, holder ${key} NOT NULL, expires ${int} NOT NULL)${tail};
   INSERT INTO meta (key, value) VALUES ('rev', '0') ON CONFLICT (key) DO NOTHING;
@@ -126,7 +125,7 @@ async function openPostgres(url: string): Promise<Sql> {
   try {
     await c.query('BEGIN')
     await c.query('SELECT pg_advisory_xact_lock(4242001)')
-    await c.query(TABLES({ key: 'TEXT', text: 'TEXT', seq: ', seq BIGSERIAL', int: 'BIGINT', real: 'DOUBLE PRECISION', tail: '' }))
+    await c.query(TABLES({ key: 'TEXT', text: 'TEXT', seq: ', seq BIGSERIAL', int: 'BIGINT', tail: '' }))
     await c.query('COMMIT')
   } catch (e) {
     await c.query('ROLLBACK').catch(() => {})
@@ -206,7 +205,7 @@ async function openMariaDb(url: string): Promise<Sql> {
   try {
     await c.query("SELECT GET_LOCK('hc_waybill_schema', 60)")
     const tail = ' ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin'
-    const ddl = TABLES({ key: 'VARCHAR(255)', text: 'LONGTEXT', seq: ', seq BIGINT NOT NULL AUTO_INCREMENT UNIQUE', int: 'BIGINT', real: 'DOUBLE', tail })
+    const ddl = TABLES({ key: 'VARCHAR(255)', text: 'LONGTEXT', seq: ', seq BIGINT NOT NULL AUTO_INCREMENT UNIQUE', int: 'BIGINT', tail })
     for (const stmt of ddl.split(';').map((x) => x.trim()).filter(Boolean)) await c.query(forMariaDb(stmt))
   } finally {
     await c.query("SELECT RELEASE_LOCK('hc_waybill_schema')").catch(() => {})
@@ -227,7 +226,7 @@ async function openSqlite(file: string): Promise<Sql> {
     /* not fatal (e.g. a file owned by another user) */
   }
   sql.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA busy_timeout = 5000;')
-  sql.exec(TABLES({ key: 'TEXT', text: 'TEXT', seq: '', int: 'INTEGER', real: 'REAL', tail: '' }))
+  sql.exec(TABLES({ key: 'TEXT', text: 'TEXT', seq: '', int: 'INTEGER', tail: '' }))
 
   const q: Query = {
     all: async <T,>(s: string, params: unknown[] = []) => sql.prepare(s).all(...(params as never[])) as T[],

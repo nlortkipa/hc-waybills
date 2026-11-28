@@ -26,7 +26,10 @@ export interface CarrierRoute extends SoftDeletable, RouteWaybill {
   endAddress: string
   /** The route's scale: a Scale record's id (its ID at the scale is Scale.code). */
   scaleId: string
-  /** The goods lines of this route's waybills, sent as written. Empty on routes not set up yet (they can't be picked). */
+  /**
+   * The goods line of this route's waybills, sent as written: one product, in tonnes. Empty on routes not
+   * set up yet; several on routes saved before the one-product rule. Neither can be picked until fixed.
+   */
   goods: RouteGood[]
 }
 
@@ -152,10 +155,6 @@ export interface Product extends SoftDeletable {
   unitTxt: string
   /** A_ID: excise code (RsAkciz.id) on RS.ge; 0 or missing = not excise goods. Not edited here: kept as RS.ge has it. */
   aId?: number
-  /** Unit price, GEL (stored here). */
-  price?: number
-  /** VAT type: 0 ჩვეულებრივი, 1 ნულოვანი, 2 დაუბეგრავი (stored here). */
-  vatType?: 0 | 1 | 2
 }
 
 export interface User extends SoftDeletable {
@@ -211,6 +210,11 @@ export interface Shipment {
   items: ShipmentItem[]
   /** The sum of the items' quantities. Stored until the waybill is on RS.ge, then from RS.ge. */
   quantity: number
+  /**
+   * What the quantity is: 'estimated' (the route's or typed at creation; missing = estimated) or
+   * 'real' (corrected to the weight the truck actually carried). Set by the last edit.
+   */
+  weightMode?: WeightMode
   status: ShipmentStatus
   /** The number RS.ge gave the waybill on activation. Stored: it never changes, and the SMS and history name it. */
   waybillNumber?: string
@@ -250,8 +254,14 @@ export interface Shipment {
   events: ShipmentEvent[]
 }
 
+/** Whether a waybill's quantity is the estimated weight or the real one. */
+export type WeightMode = 'estimated' | 'real'
+
 export interface ScaleState {
-  /** Sending the order: 'skipped' = nothing to send (no transport, or the route has no scale ID). */
+  /**
+   * Sending the order: 'skipped' = not sent (the user hasn't pressed სასწორზე გაგზავნა yet, or there is
+   * nothing to send: no transport, or the route has no scale).
+   */
   status: StepStatus
   error?: string
   at?: string
@@ -259,8 +269,10 @@ export interface ScaleState {
   action?: 'I' | 'U' | 'D'
   /** The scale (Scale.id) the last order went to: a later U or D goes there. */
   scaleId?: string
-  /** Estimated weight sent (the waybill's quantity, tonnes). */
+  /** The weight last sent (the waybill's quantity, tonnes): estimated, or real after a real-weight correction (`sentMode`). */
   estimated?: number
+  /** What `estimated` is; missing = estimated. */
+  sentMode?: WeightMode
   /** The real weight the scale reported, as it sends it (a whole number: kilograms). */
   weight?: number
   weighedAt?: string

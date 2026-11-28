@@ -5,7 +5,7 @@
 import { useEffect } from 'react'
 import { canUseCarrier } from '../lib/route'
 import { active, shipmentUses } from '../lib/util'
-import type { Carrier, Database, RsListWaybill, RsRemoteWaybill, Shipment, ShipmentItem, User } from '../types'
+import type { Carrier, Database, RsListWaybill, RsRemoteWaybill, Shipment, ShipmentItem, User, WeightMode } from '../types'
 import { api, getToken, setToken } from './client'
 import { db, refresh } from './store'
 
@@ -183,6 +183,8 @@ export interface NewShipmentInput {
   truckId: string
   /** Quantity (estimated weight) of each goods line, in their order; missing = as the route has them. */
   quantities?: number[]
+  /** On an edit: whether `quantities` are the estimated weight or the real one (missing = estimated). */
+  weightMode?: WeightMode
 }
 
 export const shipments = {
@@ -214,6 +216,11 @@ export const shipments = {
 
   async retrySms(id: string) {
     await call('POST', `/api/shipments/${encodeURIComponent(id)}/retry-sms`)
+  },
+
+  /** Sends the shipment to its route's scale (სასწორზე გაგზავნა: once its waybill has a number, one goods line only). */
+  async sendScale(id: string) {
+    await call('POST', `/api/shipments/${encodeURIComponent(id)}/send-scale`)
   },
 
   /** Sends the shipment to the scale again after it failed. */

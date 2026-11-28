@@ -35,7 +35,7 @@ Scales are a reference list in the app (**ცნობარები → სა
 the scale knows, sent as `whsCode`) and the **address of its API**. There can be several, each with its
 own address. Every route picks its scale from a dropdown, and a shipment goes to its route's scale.
 
-1. RS.ge gives the waybill its number. The app sends the order to the route's scale with `actionFlag: "I"` and
+1. RS.ge gives the waybill its number. When the user presses **სასწორზე გაგზავნა**, the app sends the order to the route's scale with `actionFlag: "I"` and
    the **estimated weight** (the waybill's quantity). The waybill number becomes the scale's order number
    (`DocEntry`).
 2. If the waybill is corrected while the truck hasn't been weighed yet, the app sends the order again
@@ -47,8 +47,23 @@ own address. Every route picks its scale from a dropdown, and a shipment goes to
    is now our `POST /api/scale/weight`.
 4. The shipment page shows the estimated weight, the real weight and when it was weighed. Each call is
    listed on the API calls page as "სასწორი".
+5. A correction of an active or completed waybill has two modes, chosen on the edit form (რაოდენობა):
+   **სავარაუდო წონა** (estimated) and **რეალური წონა** (real). In real mode the quantity starts from the
+   weight the scale reported (kg → t, when the waybill has one goods line). In both modes RS.ge is
+   corrected to the quantity typed. The scale gets `"U"` with it only while the truck hasn't been weighed
+   (no real weight has arrived). After that, the scale is left alone and the history says so (see below
+   for why). The shipment records which mode its quantity is in (`weightMode`), and `scale.sentMode` says
+   which kind of weight the scale last got.
+   The list and the shipment page mark a shipment **აწონილია** when the scale reported its weight or its
+   waybill was corrected in real mode.
 
-The scale step runs after the driver's SMS. A failure doesn't hold anything else up: the error shows on
+Nothing goes to the scale by itself. Once RS.ge has numbered the waybill, the shipment page shows a
+**სასწორზე გაგზავნა** button on the scale step, and the order is sent (`I`) only when the user presses it
+(`POST /api/shipments/:id/send-scale`). A shipment with several goods lines can't go to the scale (it
+weighs one product per truck), so its button is disabled. Until it's sent the step shows as skipped. After
+that, corrections (`U`) and cancellations (`D`) reach the scale on their own as below.
+
+A failure doesn't hold anything else up: the error shows on
 the shipment, and **ხელახლა გაგზავნა** sends it again.
 
 ## Setup
@@ -223,6 +238,11 @@ If the order's weighing has reached status 5 or later, the scale treats a second
 order: it inserts another `InputFiles` row and starts another weighing. **That's why the app never sends
 `U` once the real weight has arrived.**
 
+Tested on 2026-11-28 against the service, at every status: with status 1–4 a `U` changes the weight in
+place and a `D` removes the order. With status 5–7 a `U` adds a second order (with a new weighing in status 1),
+the first keeps its weight, and a `D` afterwards removes nothing. The API has no other call that changes an
+order, so a weighed order's weight can't be changed from our side.
+
 `D`. No checks or upserts run.
 
 | Table | Change |
@@ -291,6 +311,15 @@ The scale's API then answers its weighing app:
 
 **Nothing on RS.ge changes.** The waybill keeps the estimated quantity. The real weight is shown next to
 it on the shipment page and in the Excel export (column რეალური წონა (ტ)).
+
+## 4. Our `POST /api/weight`: a real weight that corrects the waybill
+
+`/api/scale/weight` above only records the weight next to the estimate. `POST /api/weight` is for the
+scale API, or another service later, to report a real weight that **corrects the waybill**, like
+რეალური წონა on the edit form: RS.ge gets the new quantity, the scale's order gets `"U"` while it hasn't
+been weighed there, and the shipment counts as weighed. It needs no auth (open to anyone) and takes `{ "waybillNumber" | "waybillId", "weight", "unit"?: "kg" | "t" }`. The field names are
+provisional. The README (*Update the real weight*) has the curl example and the replies. Code:
+`receiveRealWeight` in `server/logic.ts`.
 
 ## Other endpoints of the scale API (not used by us)
 

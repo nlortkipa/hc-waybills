@@ -19,7 +19,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import { extname, join, normalize, sep } from 'node:path'
 import type { User } from '../src/types.ts'
 import { randomBytes } from 'node:crypto'
-import { auth, checkServices, scheduledJobs, clearProducts, clearTrucks, HttpError, logs, pushPlates, readRsList, receiveWeight, REF_COLLECTIONS, refs, rsTinName, rsWaybills, shipments, viewFor, type RefCollection } from './logic.ts'
+import { auth, checkServices, scheduledJobs, clearProducts, clearTrucks, HttpError, logs, pushPlates, readRsList, receiveRealWeight, receiveWeight, REF_COLLECTIONS, refs, rsTinName, rsWaybills, shipments, viewFor, type RefCollection } from './logic.ts'
 import { AUTO_CLOSE_MS, SCALE_CALLBACK_SECRET, SMS_TO_CONSOLE } from './config.ts'
 import { rsCache } from './rscache.ts'
 import { purgeExpired, store } from './store.ts'
@@ -53,6 +53,8 @@ const routes: [method: string, path: RegExp, handler: Handler, isPublic?: boolea
   ],
   // The scale posts the real weight of a weighed truck here (its SAP:API:URL:Output), signed: see receiveWeight.
   ['POST', /^\/api\/scale\/weight$/, ({ req, body }) => receiveWeight(req.headers.authorization, body), true],
+  // Another service posts a truck's real weight here (open to anyone): the waybill is corrected to it, see receiveRealWeight.
+  ['POST', /^\/api\/weight$/, ({ body }) => receiveRealWeight(body), true],
   // Login: an SMS code to a known number, then the number and the code start a session.
   ['POST', /^\/api\/login\/code$/, ({ body }) => auth.sendCode(body?.phone), true],
   ['POST', /^\/api\/login$/, ({ body }) => auth.login(body?.phone, body?.code), true],
@@ -92,6 +94,8 @@ const routes: [method: string, path: RegExp, handler: Handler, isPublic?: boolea
   ['POST', /^\/api\/shipments\/([\w-]+)\/invoice$/, ({ params, user }) => shipments.invoice(params[0], user)],
   ['POST', /^\/api\/shipments\/([\w-]+)\/run$/, ({ params, user }) => void shipments.run(params[0], user).catch(() => {})],
   ['POST', /^\/api\/shipments\/([\w-]+)\/retry-sms$/, ({ params, user }) => void shipments.retrySms(params[0], user).catch(() => {})],
+  // Sends the shipment to its route's scale (the user's სასწორზე გაგზავნა); the outcome is in the reply's state.
+  ['POST', /^\/api\/shipments\/([\w-]+)\/send-scale$/, ({ params, user }) => shipments.sendScale(params[0], user)],
   // Sends the order to the scale again after it failed; the outcome arrives with the next state poll.
   ['POST', /^\/api\/shipments\/([\w-]+)\/retry-scale$/, ({ params, user }) => shipments.retryScale(params[0], user)],
   ['POST', /^\/api\/shipments\/([\w-]+)\/(close|cancel|delete)$/, ({ params, body, user }) => shipments.finish(params[0], params[1] as 'close' | 'cancel' | 'delete', user, body)],

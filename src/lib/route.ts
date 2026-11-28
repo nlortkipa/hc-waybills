@@ -31,8 +31,8 @@ export function routeLive(carriers: Carrier[], r: CarrierRoute): boolean {
   return !r.deletedAt && !!c && !c.deletedAt && !!r.endAddress.trim()
 }
 
-/** A route that can be picked for a new shipment: it exists and the admin has set its goods. */
-export const routeUsable = (carriers: Carrier[], r: CarrierRoute) => routeLive(carriers, r) && (r.goods?.length ?? 0) > 0
+/** A route that can be picked for a new shipment: it exists and the admin has set its one product. */
+export const routeUsable = (carriers: Carrier[], r: CarrierRoute) => routeLive(carriers, r) && r.goods?.length === 1
 
 /** Whether a user may see and create shipments of a carrier: operators only their own carriers. */
 export const canUseCarrier = (user: User, carrierId: string) => user.role !== 'operator' || (user.carrierIds ?? []).includes(carrierId)

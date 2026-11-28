@@ -1,7 +1,7 @@
 import { statusMeta } from '../components/ui'
 import type { Shipment } from '../types'
 import type { Lookup } from './lookup'
-import { shipmentQuantity } from './rs'
+import { shipmentQuantity, WEIGHED_LABEL, weighed } from './rs'
 import { tbilisiStamp } from './util'
 import { downloadXlsx } from './xlsx'
 
@@ -22,7 +22,7 @@ export function exportShipments(filename: string, rows: Shipment[], L: Lookup) {
         shipmentQuantity(s),
         s.scale?.weight != null ? s.scale.weight / 1000 : '',
         s.sms.status === 'ok' ? 'გაგზავნილი' : s.sms.status === 'failed' ? 'შეცდომა' : '',
-        s.waybillState === 'cancelled' ? 'გაუქმებული' : s.waybillState === 'closed' ? 'დასრულებული' : statusMeta[s.status].label,
+        (s.waybillState === 'cancelled' ? 'გაუქმებული' : s.waybillState === 'closed' ? 'დასრულებული' : statusMeta[s.status].label) + (weighed(s) ? `, ${WEIGHED_LABEL}` : ''),
       ]
     }),
   ], 'რეისები')

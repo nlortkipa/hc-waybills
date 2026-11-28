@@ -12,9 +12,10 @@
  * the same list the rs.ge portal offers when a waybill is typed in.
  * Products: the taxpayer's product list on RS.ge (get_bar_codes / save_bar_code / delete_bar_code,
  * "სასაქონლო კოდების აღრიცხვა"). save_bar_code adds or overwrites by bar code; delete_bar_code
- * also answers 1 for a code that isn't there. save_bar_code also answers 1 for codes it silently
- * doesn't store (common ones like 67, 123 or asd, apparently because another taxpayer already has
- * them), so a save is only trusted after reading the code back.
+ * also answers 1 for a code that isn't there. save_bar_code also answers 1 for new codes it silently
+ * doesn't add (common ones like 67, 123, asd, 1234567 or 130079, apparently because another taxpayer
+ * already uses them; the rs.ge portal adds those fine), so a save is only trusted after reading the
+ * code back. A code already on this taxpayer's list (e.g. added on the portal) is overwritten fine.
  *
  * RS.ge has no separate sandbox host: testing is done on the normal endpoint with a test
  * service user. The service user (su / sp) comes from .env (server/config.ts). Every call goes

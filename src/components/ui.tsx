@@ -1,9 +1,9 @@
 import { AlertCircle, CheckCircle2, CircleDashed, Loader2, MinusCircle, RefreshCw, Trash2, X } from 'lucide-react'
-import { useEffect, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useRef, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode, type TextareaHTMLAttributes } from 'react'
 import { Link } from 'react-router-dom'
 import { cx } from '../lib/util'
-import { WAYBILL_TONE } from '../lib/rs'
-import { inputCls, invalidCls } from './fieldStyles'
+import { WAYBILL_TONE, WEIGHED_LABEL, weighed } from '../lib/rs'
+import { bareCls, compoundCls, inputCls, invalidCls } from './fieldStyles'
 import { CodeView } from './codeView'
 import type { Shipment, ShipmentStatus, StepStatus } from '../types'
 
@@ -135,13 +135,44 @@ export function Field({ label, error, hint, children }: { label: string; error?:
 /** A text field. A decimal one (an amount) is right-aligned with even-width digits; `suffix` (e.g. ₾) sits inside it. */
 export function Input({ className, invalid, suffix, ...rest }: InputHTMLAttributes<HTMLInputElement> & { invalid?: boolean; suffix?: ReactNode }) {
   const numeric = rest.inputMode === 'decimal'
-  const input = <input {...rest} className={cx(inputCls, numeric && 'text-right tabular-nums', suffix != null && 'pr-8', invalid && invalidCls, className)} />
-  if (suffix == null) return input
+  if (suffix == null) return <input {...rest} className={cx(inputCls, numeric && 'text-right tabular-nums', invalid && invalidCls, className)} />
+  // The suffix takes its own room beside the text, so a long one ("ტონა") never covers it.
   return (
-    <div className="relative">
-      {input}
-      <span className="pointer-events-none absolute inset-y-0 right-3 flex items-center text-slate-500">{suffix}</span>
+    <div className={cx(compoundCls, invalid && invalidCls)}>
+      <input {...rest} className={cx(bareCls, 'min-w-0 flex-1 pr-1.5', numeric && 'text-right tabular-nums', className)} />
+      <span className="pointer-events-none flex shrink-0 items-center pr-3 text-[16px] text-slate-500 sm:text-[14px]">{suffix}</span>
     </div>
+  )
+}
+
+/** A multi-line text field that grows with what is typed, from `minRows` up to `maxRows`, then scrolls. */
+export function TextArea({ className, invalid, minRows = 2, maxRows = 6, ...rest }: TextareaHTMLAttributes<HTMLTextAreaElement> & { invalid?: boolean; minRows?: number; maxRows?: number }) {
+  const ref = useRef<HTMLTextAreaElement>(null)
+  useLayoutEffect(() => {
+    const el = ref.current
+    if (!el) return
+    const cs = getComputedStyle(el)
+    const line = parseFloat(cs.lineHeight) || 20
+    const pad = parseFloat(cs.paddingTop) + parseFloat(cs.paddingBottom)
+    el.style.height = 'auto'
+    const h = Math.min(Math.max(el.scrollHeight, line * minRows + pad), line * maxRows + pad)
+    el.style.height = `${h}px`
+    // Only past maxRows does it scroll (a pixel of rounding is not a reason to show a scroll bar).
+    el.style.overflowY = el.scrollHeight > h + 1 ? 'auto' : 'hidden'
+  }, [rest.value, minRows, maxRows])
+  return <textarea ref={ref} rows={minRows} {...rest} style={{ overflowY: 'hidden' }} className={cx(inputCls, 'resize-none py-2.5 leading-6 [scrollbar-width:thin] sm:py-2 sm:leading-5', invalid && invalidCls, className)} />
+}
+
+/** A group of a form: a quiet title (and an action at its trailing edge) over its fields. */
+export function FormSection({ title, action, className, children }: { title: string; action?: ReactNode; className?: string; children: ReactNode }) {
+  return (
+    <section className={className}>
+      <div className="mb-1.5 flex min-h-7 items-center justify-between gap-2 px-1">
+        <h3 className="text-[13px] font-semibold text-slate-500">{title}</h3>
+        {action}
+      </div>
+      {children}
+    </section>
   )
 }
 
@@ -183,12 +214,16 @@ export function shipmentState(s: Pick<Shipment, 'status' | 'waybillState'>): { l
   return statusMeta[s.status]
 }
 
-export function ShipmentBadge({ s }: { s: Pick<Shipment, 'status' | 'waybillState'> }) {
+/** The shipment's state, and beside it whether the scale has weighed the truck. */
+export function ShipmentBadge({ s }: { s: Pick<Shipment, 'status' | 'waybillState' | 'scale' | 'weightMode'> }) {
   const m = shipmentState(s)
   return (
-    <Badge tone={m.tone} dot pulse={m.pulse}>
-      {m.label}
-    </Badge>
+    <span className="inline-flex flex-wrap items-center gap-1">
+      <Badge tone={m.tone} dot pulse={m.pulse}>
+        {m.label}
+      </Badge>
+      {weighed(s) && <Badge tone="violet">{WEIGHED_LABEL}</Badge>}
+    </span>
   )
 }
 
@@ -340,6 +375,7 @@ export function Segmented<T extends string>({ value, onChange, options, classNam
       {options.map((o) => (
         <button
           key={o.value}
+          type="button"
           role="tab"
           aria-selected={value === o.value}
           onClick={() => onChange(o.value)}

@@ -2,14 +2,14 @@ import { ArrowLeft, CheckCircle2, FileCheck2, Info, Loader2, PencilLine } from '
 import { useState, type FormEvent } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { rsPending, shipments, usableCarriers, useRsLoad, type NewShipmentInput } from '../api'
-import { Button, Card, EmptyState, Field, InfoRow, Input, PageHeader, Select } from '../components/ui'
+import { Button, Card, EmptyState, Field, InfoRow, Input, PageHeader, Segmented, Select } from '../components/ui'
 import { fmtPhone, formatDateTime, formatNumber, formatMoney } from '../lib/util'
 import { canUseCarrier, goodsText, routeAddresses, routeLabel, routeUsable } from '../lib/route'
-import { editable, itemAmount, rsMissing } from '../lib/rs'
+import { editable, itemAmount, rsMissing, weighed } from '../lib/rs'
 import { useToast } from '../components/toast'
 import { useDb } from '../api/store'
 import { useUser } from '../session'
-import type { CarrierRoute, Database, Shipment, ShipmentItem } from '../types'
+import type { CarrierRoute, Database, Shipment, ShipmentItem, WeightMode } from '../types'
 
 /** Where the form starts: empty, a copy of another shipment (`?from=`), or the shipment being edited. */
 type Seed = { routeId: string; driverId: string; truckId: string }
@@ -77,6 +77,12 @@ function ShipmentForm({ seed, editing, copiedFrom }: { seed?: Seed; editing?: Sh
   // Active or completed on RS.ge: a correction.
   const correcting = editing?.status === 'uploaded'
   const closed = editing?.waybillState === 'closed'
+  // Weighed (by the scale, or corrected with the real weight): the weight is final, so the quantities
+  // and the route (whose goods they are) stay as they are.
+  const final = !!editing && weighed(editing)
+  // A correction says what its quantities are: the estimated weight, or the real one after weighing.
+  const canReal = correcting && !!editing?.rsWaybillId && !final
+  const [weightMode, setWeightMode] = useState<WeightMode>(canReal ? (editing?.weightMode ?? 'estimated') : 'estimated')
 
   // Every route of the user's carriers (the one being edited stays even if it can't be picked anew).
   const routes = d.routes.filter((x) => carriers.some((c) => c.id === x.carrierId) && (routeUsable(d.carriers, x) || x.id === editing?.routeId))
@@ -95,6 +101,11 @@ function ShipmentForm({ seed, editing, copiedFrom }: { seed?: Seed; editing?: Sh
   // its route is picked, else from the route, and start over when another route is picked.
   const [typed, setTyped] = useState<{ routeId?: string; values: string[] }>({ values: [] })
   const qty = typed.routeId === route?.id ? typed.values : startQuantities(baseGoods, route && editing?.routeId === route.id ? editing.items : undefined)
+  const pickMode = (m: WeightMode) => {
+    setWeightMode(m)
+    setTyped({ values: [] })
+    setErrors((x) => Object.fromEntries(Object.entries(x).filter(([k]) => !/^q\d+$/.test(k))))
+  }
   const setQty = (k: number) => (e: { target: { value: string } }) => {
     const v = e.target.value
     setTyped({ routeId: route?.id, values: qty.map((x, i) => (i === k ? v : x)) })
@@ -127,7 +138,7 @@ function ShipmentForm({ seed, editing, copiedFrom }: { seed?: Seed; editing?: Sh
     })
     setErrors(err)
     if (Object.keys(err).length || !route) return
-    const input: NewShipmentInput = { routeId: route.id, driverId: form.driverId, truckId: form.truckId, quantities: goods.map((g) => g.quantity) }
+    const input: NewShipmentInput = { routeId: route.id, driverId: form.driverId, truckId: form.truckId, quantities: goods.map((g) => g.quantity), ...(canReal && { weightMode }) }
     setBusy(true)
     try {
       if (editing) {
@@ -186,7 +197,7 @@ function ShipmentForm({ seed, editing, copiedFrom }: { seed?: Seed; editing?: Sh
                 placeholder="აირჩიე მარშრუტი…"
                 sheetTitle="მარშრუტი"
                 invalid={!!errors.routeId}
-                disabled={!routes.length}
+                disabled={!routes.length || final}
                 searchable
                 rich
                 cards
@@ -249,10 +260,23 @@ function ShipmentForm({ seed, editing, copiedFrom }: { seed?: Seed; editing?: Sh
               </Field>
             </div>
 
-            {/* Each goods line's quantity (in its own unit: ტონა, შეკვრა, ცალი…), prefilled from the route and changeable per shipment. */}
+            {/* The product's quantity in tonnes (a route has one product), prefilled from the route and changeable per shipment. */}
             {baseGoods.length > 0 && (
               <div className="space-y-3 border-t border-separator pt-5">
-                <h2 className="text-sm font-semibold text-slate-900">რაოდენობა</h2>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h2 className="text-sm font-semibold text-slate-900">{weightMode === 'real' ? 'რეალური წონა' : 'სავარაუდო წონა'}</h2>
+                  {canReal && (
+                    <Segmented
+                      value={weightMode}
+                      onChange={pickMode}
+                      options={[
+                        { value: 'estimated', label: 'სავარაუდო წონა' },
+                        { value: 'real', label: 'რეალური წონა' },
+                      ]}
+                    />
+                  )}
+                  {final && <span className="text-xs text-slate-500">აწონილია — წონა აღარ იცვლება</span>}
+                </div>
                 <div className="grid grid-cols-1 gap-5 @md:grid-cols-2">
                   {baseGoods.map((g, k) => {
                     return (
@@ -264,8 +288,9 @@ function ShipmentForm({ seed, editing, copiedFrom }: { seed?: Seed; editing?: Sh
                             inputMode="decimal"
                             value={qty[k] ?? ''}
                             onChange={setQty(k)}
+                            disabled={final}
                             invalid={!!errors[`q${k}`]}
-                            aria-label={`${g.name} — რაოდენობა${g.unitTxt ? ` (${g.unitTxt})` : ''}`}
+                            aria-label={`${g.name} — წონა${g.unitTxt ? ` (${g.unitTxt})` : ''}`}
                           />
                           {g.unitTxt && <span className="max-w-[40%] shrink-0 truncate text-sm text-slate-500">{g.unitTxt}</span>}
                         </div>

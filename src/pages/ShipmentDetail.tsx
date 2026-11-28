@@ -7,7 +7,7 @@ import { useToast } from '../components/toast'
 import { canUseCarrier } from '../lib/route'
 import { cx, formatDateTime, formatNumber, fromTbilisiInput, toTbilisiInput, formatMoney } from '../lib/util'
 import { useLookup } from '../lib/lookup'
-import { editable, itemAmount, MAX_DEFER_MS, plateKey, RS_STATUS } from '../lib/rs'
+import { editable, itemAmount, MAX_DEFER_MS, plateKey, RS_STATUS, WEIGHED_LABEL, weighed } from '../lib/rs'
 import { SMS_DELIVERY, SMS_FINAL } from '../lib/sms'
 import { useDb } from '../api/store'
 import { openPrint } from '../lib/save'
@@ -26,6 +26,7 @@ export function ShipmentDetail() {
   const s = d.shipments.find((x) => x.id === id)
   const [dialog, setDialog] = useState<Dialog>(null)
   const [busy, setBusy] = useState(false)
+  const [scaleBusy, setScaleBusy] = useState(false)
   const [rsReading, setRsReading] = useState(false)
   const [rsError, setRsError] = useState('')
 
@@ -159,6 +160,19 @@ export function ShipmentDetail() {
     },
   ]
   const sc = s.scale
+  // Nothing goes to the scale by itself: once RS.ge numbered the waybill, the user sends it. Only a
+  // shipment with one goods line (the scale weighs one product per truck).
+  const scaleUnsent = !!sc && !sc.action && sc.status !== 'ok' && sc.status !== 'failed'
+  // Weighed: nothing goes to the scale any more.
+  const canSendScale = canAct && !weighed(s) && scaleUnsent && sc!.status !== 'running' && s.status === 'uploaded' && !!s.waybillNumber && s.waybillState !== 'cancelled' && !!s.driverId
+  const multiGoods = s.items.length > 1
+  const sendScale = () => {
+    setScaleBusy(true)
+    shipments
+      .sendScale(s.id)
+      .catch((e: Error) => toast('error', e.message))
+      .finally(() => setScaleBusy(false))
+  }
   if (sc)
     steps.push({
       title: 'სასწორზე გაგზავნა',
@@ -170,16 +184,27 @@ export function ShipmentDetail() {
             ? 'შეკვეთა მოიხსნა სასწორიდან (ზედნადები გაუქმდა)'
             : (
                 <>
-                  სავარაუდო წონა {formatNumber(sc.estimated ?? 0, 3)} ტ ·{' '}
+                  {sc.sentMode === 'real' ? 'გაგზავნილი რეალური' : 'სავარაუდო'} წონა {formatNumber(sc.estimated ?? 0, 3)} ტ ·{' '}
                   {sc.weight != null ? <b>რეალური წონა {weightText(sc.weight)}</b> : 'ელოდება აწონვას'}
                 </>
               )
-          : (sc.error ?? (sc.status === 'running' ? 'იგზავნება…' : s.status === 'saved' ? 'გაიგზავნება გააქტიურებისას' : 'გაიგზავნება ზედნადების ნომრის მიღებისას')),
-      action: canAct && sc.status === 'failed' && (
-        <Button size="sm" variant="secondary" icon={<RotateCw className="size-3.5" />} onClick={() => shipments.retryScale(s.id).catch((e: Error) => toast('error', e.message))}>
-          ხელახლა გაგზავნა
-        </Button>
-      ),
+          : sc.status === 'running'
+            ? 'იგზავნება…'
+            : scaleUnsent && multiGoods
+              ? 'რამდენიმე პროდუქტი სასწორზე ვერ გაიგზავნება'
+              : (sc.error ?? (s.waybillNumber ? 'არ გაგზავნილა' : 'გაგზავნა შესაძლებელი იქნება ზედნადების ნომრის მიღების შემდეგ')),
+      action:
+        canAct && sc.status === 'failed' && !weighed(s) ? (
+          <Button size="sm" variant="secondary" icon={<RotateCw className="size-3.5" />} onClick={() => shipments.retryScale(s.id).catch((e: Error) => toast('error', e.message))}>
+            ხელახლა გაგზავნა
+          </Button>
+        ) : (
+          canSendScale && (
+            <Button size="sm" variant="secondary" icon={<Scale className="size-3.5" />} loading={scaleBusy} disabled={multiGoods} title={multiGoods ? 'რამდენიმე პროდუქტი სასწორზე ვერ გაიგზავნება' : undefined} onClick={sendScale}>
+              სასწორზე გაგზავნა
+            </Button>
+          )
+        ),
     })
 
   const printable = (s.status === 'uploaded' || isDraft) && !!s.rsWaybillId
@@ -194,6 +219,11 @@ export function ShipmentDetail() {
       <div className="mb-5 flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
           <h1 className={cx('text-xl font-semibold tracking-tight text-slate-900 sm:text-2xl', s.waybillNumber && 'font-mono')}>{title}</h1>
+          {weighed(s) && (
+            <div className="mt-1.5">
+              <Badge tone="violet">{WEIGHED_LABEL}</Badge>
+            </div>
+          )}
         </div>
         <div className="flex flex-wrap gap-2">
           {canAct && isDraft && (
@@ -402,6 +432,7 @@ export function ShipmentDetail() {
                 />
               ))}
               {s.items.length > 1 && <InfoRow k="სულ" v={formatNumber(s.quantity, 3)} />}
+              <InfoRow k="რაოდენობა ზედნადებზე" v={s.weightMode === 'real' ? 'რეალური წონა' : 'სავარაუდო წონა'} />
               {sc?.weight != null && <InfoRow k="რეალური წონა (სასწორი)" v={weightText(sc.weight)} sub={sc.weighedAt && formatDateTime(sc.weighedAt)} />}
             </dl>
           </Card>

@@ -49,8 +49,17 @@ export function akcizUnit(rs: RsSettings, a: { unit: string }) {
   return unit ? { unitId: unit.id, unitTxt: unit.name } : { unitId: RS_UNIT_OTHER, unitTxt: name }
 }
 
-/** A new product's unit: tonnes when RS.ge has such a unit, otherwise "other" (named ტონა). */
-export const tonneUnit = (rs: RsSettings) => rsUnits(rs).find((u) => u.id !== RS_UNIT_OTHER && /^ტონ/.test(u.name))?.id ?? RS_UNIT_OTHER
+/**
+ * The one unit this app writes: tonnes. RS.ge's own ტონა unit when its list has one, otherwise "other"
+ * named ტონა. Every product, route line and waybill line is in it (the scale weighs in tonnes too).
+ */
+export function tonne(rs: RsSettings): { unitId: number; unitTxt: string } {
+  const u = rsUnits(rs).find((x) => x.id !== RS_UNIT_OTHER && /^ტონ/.test(x.name.trim()))
+  return u ? { unitId: u.id, unitTxt: u.name } : { unitId: RS_UNIT_OTHER, unitTxt: 'ტონა' }
+}
+
+/** Whether a unit is tonnes (RS.ge's or "other" named so). */
+export const isTonne = (u: { unitId: number; unitTxt: string }) => /^ტონ/.test(u.unitTxt.trim())
 
 /**
  * TRANS_ID საავტომობილო: the transport type of every waybill this app writes. With it RS.ge's შიდა
@@ -121,5 +130,14 @@ export function waybillDefaults(route?: RouteWaybill): ShipmentWaybill {
 export const shipmentWaybill = (s: Pick<Shipment, 'waybill'>, route?: CarrierRoute): ShipmentWaybill => s.waybill ?? waybillDefaults(route)
 
 /** Whether a shipment can still be changed: not while uploading, not once cancelled or invoiced (a completed waybill is corrected). */
+/**
+ * The truck was weighed: the scale reported the real weight for the order it holds, or the waybill was
+ * corrected with the real weight by hand (რეალური წონა on the edit form).
+ */
+export const weighed = (s: Pick<Shipment, 'scale' | 'weightMode'>) => s.weightMode === 'real' || (!!s.scale && s.scale.action !== 'D' && s.scale.weight != null)
+
+/** The weighed status label, shown beside the waybill's state. */
+export const WEIGHED_LABEL = 'აწონილია'
+
 export const editable = (s: Pick<Shipment, 'waybillState' | 'invoiceId' | 'status'>) =>
   s.waybillState !== 'cancelled' && !s.invoiceId && (s.status === 'rs_failed' || s.status === 'saved' || s.status === 'uploaded')

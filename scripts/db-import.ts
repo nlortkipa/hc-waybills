@@ -1,7 +1,7 @@
 /**
  * Copies a local SQLite database (default server/data/hc.db) into the PostgreSQL or MariaDB database
- * at DATABASE_URL, e.g. the one a Vercel project uses. Everything is copied: records, logs, sessions
- * (logged-in users stay logged in) and product prices.
+ * at DATABASE_URL, e.g. the one a Vercel project uses. Everything is copied: records, logs and sessions
+ * (logged-in users stay logged in).
  *
  *   DATABASE_URL='postgres://…' npm run db:import [-- path/to/hc.db] [--replace]
  *   DATABASE_URL='mysql://…' npm run db:import [-- path/to/hc.db] [--replace]
@@ -29,8 +29,8 @@ if (!existsSync(file)) {
 }
 
 /** In this order; each table's rows in the order they were added. */
-const TABLES = ['meta', 'carriers', 'routes', 'scales', 'drivers', 'trucks', 'users', 'shipments', 'logs', 'sessions', 'product_prices']
-const KEYS: Record<string, string> = { meta: 'key', sessions: 'token_hash', product_prices: 'bar_code' }
+const TABLES = ['meta', 'carriers', 'routes', 'scales', 'drivers', 'trucks', 'users', 'shipments', 'logs', 'sessions']
+const KEYS: Record<string, string> = { meta: 'key', sessions: 'token_hash' }
 
 const src = new DatabaseSync(file, { readOnly: true })
 const has = (t: string) => !!src.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(t)

@@ -1,13 +1,12 @@
 import { AlertTriangle, Building2, CircleCheck, Loader2, Package, Pencil, Plus, Route, Scale, Search, Trash2, Truck, UserRound, Users } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { products, refs, rsSettings, trucks, type RefCollection } from '../api'
-import { Badge, Button, Card, ConfirmModal, DeleteButton, EmptyState, Field, FilterChips, Input, Modal, PageHeader, RefreshButton, Select } from '../components/ui'
+import { Badge, Button, Card, ConfirmModal, DeleteButton, EmptyState, Field, FilterChips, FormSection, Input, Modal, PageHeader, RefreshButton, Select, TextArea } from '../components/ui'
 import { useToast } from '../components/toast'
-import { active, cx, fmtPhone, phoneKey, formatMoney } from '../lib/util'
+import { active, cx, fmtPhone, phoneKey } from '../lib/util'
 import { useDb } from '../api/store'
 import { roleLabel, useUser } from '../session'
 import { goodsText, routeAddresses, routeLabel } from '../lib/route'
-import { RS_UNIT_OTHER, RS_VAT_TYPES, rsUnits, tonneUnit } from '../lib/rs'
 import type { CarrierRoute, Database } from '../types'
 import { blankGood, checkGoods, fromDrafts, RouteGoodsEditor, toDraft, type GoodDraft } from '../components/RouteGoods'
 import { MultiSelect, OptionRow } from '../components/pickers'
@@ -34,6 +33,8 @@ interface FieldDef {
   suffix?: string
   /** Shown below a route's goods, where RS.ge's form has it. */
   afterGoods?: boolean
+  /** Several lines: a text area that grows with its text. */
+  multiline?: boolean
 }
 
 const vFullName = (v: string) => (v.trim().split(/\s+/).length < 2 ? 'შეიყვანე სახელი და გვარი' : null)
@@ -60,8 +61,6 @@ const vPlate = (v: string) => (/^[A-Z]{2}-\d{3}-[A-Z]{2}$/.test(v.trim().toUpper
 
 const vPrice = (v: string) => (Number(v.replace(',', '.')) >= 0 ? null : 'შეიყვანე 0 ან მეტი')
 /** A product's unit price as RS.ge shows it: 10 → '10,00'. */
-const fmtPrice = (v?: string) => formatMoney(Number(v) || 0)
-const vatLabel = (v?: string) => RS_VAT_TYPES.find((x) => String(x.value) === (v || '0'))?.label ?? '—'
 
 /** User records carry the operator's carrier ids. */
 const carrierIdsOf = (r: Rec) => (r as unknown as { carrierIds?: string[] }).carrierIds ?? []
@@ -113,14 +112,13 @@ const TABS: TabDef[] = [
         label: 'სასწორი',
         type: 'select',
         placeholder: 'აირჩიე სასწორი…',
-        wide: true,
         // A scale used by a route can't be deleted, so the route's own scale is always listed.
         options: (d) => d.scales.filter((x) => !x.deletedAt).map((x) => ({ value: x.id, label: x.code, icon: <Scale />, sub: x.url || 'API მისამართი არ არის' })),
         initial: () => '',
       },
       // The waybill's transport details, the same on every shipment of the route. The transport type is always საავტომობილო.
-      { key: 'transportCost', label: 'ტრანსპორტირების ხარჯი', placeholder: '0.00', suffix: '₾', optional: true, validate: vPrice, inputMode: 'decimal', wide: true },
-      { key: 'comment', label: 'კომენტარი', optional: true, wide: true, afterGoods: true },
+      { key: 'transportCost', label: 'ტრანსპორტირების ხარჯი', placeholder: '0.00', suffix: '₾', optional: true, validate: vPrice, inputMode: 'decimal' },
+      { key: 'comment', label: 'კომენტარი', optional: true, wide: true, afterGoods: true, multiline: true },
     ],
     title: (r, d) => routeLabel(d.carriers, r as unknown as CarrierRoute),
     subtitle: (r, d) => [carrierName(d, r.carrierId), goodsText(goodsOf(r)) || 'პროდუქტები არ არის'].join(' · '),
@@ -137,11 +135,21 @@ const TABS: TabDef[] = [
       },
       { label: 'სასწორი', render: (r, d) => <span className="font-mono text-[13px] whitespace-nowrap">{scaleCode(d, r.scaleId) || '—'}</span> },
       {
-        label: 'პროდუქტები',
+        label: 'პროდუქტი',
         render: (r) => {
           const goods = goodsOf(r)
-          // A route without goods can't be picked for a shipment until they are set.
-          return goods.length ? <span className="block min-w-40">{goodsText(goods)}</span> : <Badge tone="amber">არ არის მითითებული</Badge>
+          // A route without its product, or with several (saved before the one-product rule), can't be picked for a shipment until fixed.
+          if (!goods.length) return <Badge tone="amber">არ არის მითითებული</Badge>
+          return (
+            <span className="block min-w-40">
+              {goodsText(goods)}
+              {goods.length > 1 && (
+                <span className="mt-1 block">
+                  <Badge tone="amber">დატოვე ერთი პროდუქტი</Badge>
+                </span>
+              )}
+            </span>
+          )
         },
       },
     ],
@@ -218,31 +226,14 @@ const TABS: TabDef[] = [
     fields: [
       { key: 'barCode', label: 'საქონლის კოდი', placeholder: 'CRS-05', mono: true },
       { key: 'name', label: 'საქონლის დასახელება', placeholder: 'ღორღი 0–5 მმ' },
-      {
-        key: 'unitId',
-        label: 'ზომის ერთეული',
-        type: 'select',
-        options: (d) => rsUnits(d.rs).map((u) => ({ value: String(u.id), label: u.name })),
-        initial: (d) => String(tonneUnit(d.rs)),
-      },
-      { key: 'unitTxt', label: 'ერთეულის დასახელება', placeholder: 'ტონა', showIf: (r) => r.unitId === String(RS_UNIT_OTHER), initial: () => 'ტონა' },
-      { key: 'price', label: 'ერთეულის თანხა', placeholder: '0.00', suffix: '₾', inputMode: 'decimal', initial: () => '0', validate: vPrice },
-      {
-        key: 'vatType',
-        label: 'დაბეგვრა',
-        type: 'select',
-        options: () => RS_VAT_TYPES.map((v) => ({ value: String(v.value), label: v.label })),
-        initial: () => '0',
-      },
+      // No unit field: every product is in tonnes (the server sets it).
     ],
     title: (r) => r.name!,
-    subtitle: (r) => `${r.barCode} · ${r.unitTxt || '—'} · ${fmtPrice(r.price)} ₾ · ${vatLabel(r.vatType)}`,
+    subtitle: (r) => `${r.barCode} · ${r.unitTxt || '—'}`,
     columns: [
       { label: 'საქონლის კოდი', render: (r) => <span className="font-mono text-[13px]">{r.barCode}</span> },
       { label: 'საქონლის დასახელება', render: (r) => <span className="font-medium text-slate-900">{r.name}</span> },
       { label: 'ზომის ერთეული', render: (r) => r.unitTxt || '—' },
-      { label: 'ერთეულის თანხა', render: (r) => <span className="tabular-nums">{fmtPrice(r.price)}</span> },
-      { label: 'დაბეგვრა', render: (r) => vatLabel(r.vatType) },
     ],
   },
   {
@@ -571,7 +562,7 @@ function EditModal({ tab, rec, onClose }: { tab: TabDef; rec: Rec; onClose: () =
   const pickCarriers = tab.key === 'users' && form.role === 'operator'
   // A route's goods lines, as typed.
   const isRoute = tab.key === 'routes'
-  const [goods, setGoods] = useState<GoodDraft[]>(() => (rec.id && goodsOf(rec).length ? goodsOf(rec).map(toDraft) : [blankGood(d)]))
+  const [goods, setGoods] = useState<GoodDraft[]>(() => (rec.id && goodsOf(rec).length ? goodsOf(rec).map(toDraft) : [blankGood()]))
   const [errors, setErrors] = useState<Record<string, string>>({})
   const [busy, setBusy] = useState(false)
   const [saveError, setSaveError] = useState('')
@@ -712,6 +703,8 @@ function EditModal({ tab, rec, onClose }: { tab: TabDef; rec: Rec; onClose: () =
                 ძებნა
               </button>
             </div>
+          ) : f.multiline ? (
+            <TextArea value={r[f.key] ?? ''} placeholder={f.placeholder} invalid={!!errors[f.key]} onChange={(e) => setField(f.key, e.target.value)} />
           ) : (
             <Input
               type={f.type ?? 'text'}
@@ -728,12 +721,8 @@ function EditModal({ tab, rec, onClose }: { tab: TabDef; rec: Rec; onClose: () =
         {isDriver && f.key === 'personalId' && !errors.personalId && lookup && lookup.state !== 'missing' && (
           <RsNameLine lookup={lookup} current={r.fullName ?? ''} onUse={(name) => setField('fullName', name)} />
         )}
-        {f.key === 'carrierId' && routeStart !== undefined && (
-          <p className="mt-1.5 px-1 text-sm">
-            <span className="text-slate-500">დაწყების მისამართი: </span>
-            <span className="font-medium text-slate-900">{routeStart || '—'}</span>
-          </p>
-        )}
+        {/* The route starts at its carrier's address. */}
+        {f.key === 'carrierId' && routeStart && <p className="mt-1.5 ml-1 text-[13px] text-slate-500">{routeStart}</p>}
       </div>
     )
   }
@@ -762,15 +751,35 @@ function EditModal({ tab, rec, onClose }: { tab: TabDef; rec: Rec; onClose: () =
             <span>{saveError}</span>
           </div>
         )}
-        {fields.map((f) => renderField(f, fields))}
-
-        {isRoute && (
-          <div className="sm:col-span-2">
-            <RouteGoodsEditor d={d} goods={goods} onChange={setGoods} errors={errors} onClearError={(k) => setErrors((x) => ({ ...x, [k]: '' }))} />
-          </div>
+        {isRoute ? (
+          // A route reads top to bottom as the trip does: where from and to, what is carried, then the rest.
+          <>
+            <FormSection title="მარშრუტი" className="sm:col-span-2">
+              <div className="rounded-[12px] bg-slate-50 p-3 sm:p-4">
+                {fields
+                  .filter((f) => f.key === 'carrierId' || f.key === 'endAddress')
+                  .map((f) => (
+                    <RouteStop key={f.key} end={f.key === 'endAddress'}>
+                      {renderField(f, [])}
+                    </RouteStop>
+                  ))}
+              </div>
+            </FormSection>
+            <div className="sm:col-span-2">
+              <RouteGoodsEditor d={d} goods={goods} onChange={setGoods} errors={errors} onClearError={(k) => setErrors((x) => ({ ...x, [k]: '' }))} />
+            </div>
+            <FormSection title="გადაზიდვა" className="sm:col-span-2">
+              <div className="grid grid-cols-1 gap-3 rounded-[12px] bg-slate-50 p-3 sm:grid-cols-2 sm:p-4">
+                {[...fields.filter((f) => f.key !== 'carrierId' && f.key !== 'endAddress'), ...lastFields].map((f) => renderField(f, []))}
+              </div>
+            </FormSection>
+          </>
+        ) : (
+          <>
+            {fields.map((f) => renderField(f, fields))}
+            {lastFields.map((f) => renderField(f, lastFields))}
+          </>
         )}
-
-        {lastFields.map((f) => renderField(f, lastFields))}
 
         {pickCarriers && (
           <div className="sm:col-span-2">
@@ -796,6 +805,26 @@ function EditModal({ tab, rec, onClose }: { tab: TabDef; rec: Rec; onClose: () =
         <button type="submit" className="hidden" />
       </form>
     </Modal>
+  )
+}
+
+/**
+ * One end of a route in the form, on a line from start to end: a hollow dot for where it starts, a filled one
+ * for where it ends. The dot sits level with the field (the spacer above it is the size of a field's label).
+ */
+function RouteStop({ end, children }: { end?: boolean; children: ReactNode }) {
+  const line = 'w-px bg-slate-400/40'
+  return (
+    <div className="grid grid-cols-[10px_minmax(0,1fr)] gap-x-3">
+      <div className="flex flex-col items-center" aria-hidden>
+        <span className={cx('block pb-1 text-[12px]', end && line)}>{'\u200b'}</span>
+        <span className="flex h-11 items-center sm:h-9">
+          <span className={cx('size-2.5 rounded-full', end ? 'bg-brand-500 ring-4 ring-brand-500/15' : 'ring-2 ring-slate-400 ring-inset')} />
+        </span>
+        {!end && <span className={cx('flex-1', line)} />}
+      </div>
+      <div className={cx('min-w-0', !end && 'pb-3')}>{children}</div>
+    </div>
   )
 }
 

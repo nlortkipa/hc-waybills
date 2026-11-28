@@ -62,38 +62,57 @@ export function ShipmentList({ rows, showCarrier }: { rows: Shipment[]; showCarr
         </table>
       </div>
 
-      {/* Mobile cards */}
-      <ul className="divide-y divide-separator xl:hidden">
+      {/* Cards below xl: one column on phones, two tiles side by side from sm up */}
+      <ul className="divide-y divide-separator sm:grid sm:grid-cols-2 sm:gap-3 sm:divide-y-0 sm:px-5 sm:pb-5 xl:hidden">
         {rows.map((s) => {
           const x = L.describe(s)
           return (
-            <li key={s.id}>
-              <button onClick={() => open(s.id)} className="w-full px-4 py-3.5 text-left active:bg-slate-50">
-                <div className="flex items-start justify-between gap-3">
-                  <div className="min-w-0">
-                    {s.waybillNumber ? <p className="font-mono text-sm font-semibold text-slate-900">{s.waybillNumber}</p> : <p className="text-sm font-semibold text-slate-500">ნომრის გარეშე</p>}
-                    <p className="text-xs text-slate-500">
-                      {formatDateTime(s.createdAt)}
-                      {showCarrier && ` · ${x.carrier}`}
+            <li key={s.id} className="min-w-0">
+              <button
+                onClick={() => open(s.id)}
+                className="group flex h-full w-full items-center gap-3 px-4 py-3.5 text-left transition-colors active:bg-slate-100/70 sm:rounded-xl sm:border sm:border-separator sm:p-4 sm:hover:bg-slate-50/80"
+              >
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      {s.waybillNumber ? (
+                        <p className="truncate font-mono text-[15px] font-semibold tracking-tight text-slate-900">{s.waybillNumber}</p>
+                      ) : (
+                        <p className="truncate text-[15px] font-semibold text-slate-500">ნომრის გარეშე</p>
+                      )}
+                      <p className="truncate text-xs text-slate-500">
+                        {formatDateTime(s.createdAt)}
+                        {showCarrier && ` · ${x.carrier}`}
+                      </p>
+                    </div>
+                    <div className="shrink-0 text-right">
+                      <p className="text-[15px] font-semibold text-slate-900 tabular-nums">{qty(s)}</p>
+                      <p className="hidden text-[11px] text-slate-400 sm:block">დეკლარირებული</p>
+                    </div>
+                  </div>
+
+                  <div className="mt-2">
+                    <ShipmentBadge s={s} />
+                  </div>
+
+                  <div className="mt-2.5 grid gap-1 text-[13px] text-slate-600">
+                    <p className="flex min-w-0 items-center gap-2">
+                      <MapPin className="size-3.5 shrink-0 text-slate-400" />
+                      <span className="truncate">{x.route}</span>
+                    </p>
+                    <p className="flex min-w-0 items-center gap-2">
+                      <UserIcon className="size-3.5 shrink-0 text-slate-400" />
+                      <span className="truncate">{x.driver}</span>
+                      {x.plate && (
+                        <span className="ml-auto inline-flex shrink-0 items-center gap-1 rounded-md bg-slate-100 px-1.5 py-0.5 font-mono text-[11px] text-slate-600">
+                          <TruckIcon className="size-3 text-slate-400" />
+                          {x.plate}
+                        </span>
+                      )}
                     </p>
                   </div>
-                  <ShipmentBadge s={s} />
                 </div>
-                <div className="mt-2.5 space-y-1 text-[13px] text-slate-600">
-                  <p className="flex items-center gap-2">
-                    <MapPin className="size-3.5 shrink-0 text-slate-400" />
-                    <span className="min-w-0 truncate">{x.route}</span>
-                  </p>
-                  <p className="flex items-center gap-2">
-                    <UserIcon className="size-3.5 shrink-0 text-slate-400" />
-                    <span className="min-w-0 truncate">{x.driver}</span>
-                    <TruckIcon className="ml-1 size-3.5 shrink-0 text-slate-400" />
-                    <span className="shrink-0 font-mono text-xs">{x.plate}</span>
-                  </p>
-                </div>
-                <p className="mt-2.5 text-xs text-slate-500">
-                  დეკლარირებული <b className="font-medium text-slate-800 tabular-nums">{qty(s)}</b>
-                </p>
+                <ChevronRight className="hidden size-4 shrink-0 text-slate-300 transition-transform group-hover:translate-x-0.5 sm:block" />
               </button>
             </li>
           )

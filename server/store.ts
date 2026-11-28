@@ -56,7 +56,6 @@ const SESSION_TOUCH_MS = 3600_000
 type RecordCol = 'carriers' | 'routes' | 'scales' | 'drivers' | 'trucks' | 'users'
 export type StoredCol = RecordCol | 'shipments'
 type MetaKey = 'rs' | 'sms'
-type Prices = Map<string, { price: number; vatType: 0 | 1 | 2 }>
 
 // The container sets HC_REQUIRE_DATABASE_URL: its own disk is thrown away, so a file there would lose the data.
 if (process.env.HC_REQUIRE_DATABASE_URL && !process.env.DATABASE_URL?.trim()) {
@@ -105,7 +104,6 @@ const selectData = (q: Query, table: string, order = `${sql.seq}`) => q.all(`SEL
 
 interface Loaded {
   db: Database
-  prices: Prices
   instance: string
   /** Revision of the database when it was read. */
   rev: number
@@ -125,7 +123,6 @@ async function readAll(): Promise<Loaded | null> {
   const kept = trimLogs(logs)
   const keep = new Set(kept.map((l) => l.id))
   const raw = (k: MetaKey) => meta.get(k) as Record<string, unknown> | undefined
-  const priceRows = await sql.all<{ bar_code: string; price: number; vat_type: number }>('SELECT bar_code, price, vat_type FROM product_prices')
   const db: Database = {
     version,
     carriers: parseRows(await selectData(sql, 'carriers')),
@@ -146,7 +143,6 @@ async function readAll(): Promise<Loaded | null> {
   }
   return {
     db,
-    prices: new Map(priceRows.map((r) => [r.bar_code, { price: Number(r.price), vatType: r.vat_type as 0 | 1 | 2 }])),
     instance: (meta.get('instance') as string | undefined) ?? '',
     rev,
     extraLogs: logs.filter((l) => !keep.has(l.id)).map((l) => l.id),
@@ -234,7 +230,6 @@ function readOldJson(): { db: Database; sessions: Record<string, string>; file: 
 }
 
 let mem: Database
-let prices: Prices = new Map()
 let staleAccounts: MetaKey[] = []
 
 /** Takes what was read as the copy in memory. False when its schema is newer than this code knows. */
@@ -242,7 +237,6 @@ function adopt(l: Loaded): boolean {
   const db = migrate(l.db)
   if (!db) return false
   mem = db
-  prices = l.prices
   instance = l.instance
   rev = l.rev
   staleAccounts = l.staleAccounts
@@ -370,25 +364,6 @@ export const store = {
       for (const id of dropped) await q.run('DELETE FROM logs WHERE id = ?', [id])
     })
     mem = { ...mem, logs: kept }
-  },
-
-  /** Unit price and VAT type of RS.ge's products, by bar code (lower case). */
-  productPrices: {
-    all: (): Prices => prices,
-    set(barCode: string, price: number, vatType: 0 | 1 | 2) {
-      const key = barCode.toLowerCase()
-      write((q) => q.run('INSERT INTO product_prices VALUES (?, ?, ?) ON CONFLICT (bar_code) DO UPDATE SET price = excluded.price, vat_type = excluded.vat_type', [key, price, vatType]))
-      prices = new Map(prices).set(key, { price, vatType })
-    },
-    remove(barCodes: string[]) {
-      if (!barCodes.length) return
-      const keys = barCodes.map((b) => b.toLowerCase())
-      write(async (q) => {
-        for (const b of keys) await q.run('DELETE FROM product_prices WHERE bar_code = ?', [b])
-      })
-      prices = new Map(prices)
-      for (const b of keys) prices.delete(b)
-    },
   },
 
   /** Removes the accounts older versions stored (now in .env). Called once .env's accounts were checked and work. */

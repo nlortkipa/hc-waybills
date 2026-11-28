@@ -1,28 +1,26 @@
 /*
- * The goods lines of a route, as the admin writes them: bar code, name and unit typed in (or filled
- * from the RS.ge product list with the search button, and then still editable; nothing is added to
- * RS.ge's list), plus the price, line total (quantity × price unless typed in), VAT type, quantity and
- * optional additional quantity. Every shipment
- * on the route carries them as they are.
+ * The goods line of a route, as the admin writes it: one product, always in tonnes. Bar code and name
+ * typed in (or filled from the RS.ge product list with the section's button, and then still editable;
+ * nothing is added to RS.ge's list), plus the price, line total (quantity × price unless typed in), VAT
+ * type, quantity and optional additional quantity. Every shipment on the route carries it as it is.
+ * A route saved before the one-product rule may still have several lines: they show folded, and all
+ * but one have to be removed before it saves.
  */
 import { useEffect, useState } from 'react'
-import { Ban, ChevronDown, ChevronRight, ChevronUp, Pencil, Plus, Search, Stamp, X } from 'lucide-react'
-import { Button, Field, Input, Select } from './ui'
-import { bareCls, compoundCls, invalidCls } from './fieldStyles'
+import { Ban, ChevronDown, ChevronRight, ChevronUp, ListPlus, Lock, Pencil, RotateCcw, Stamp, X } from 'lucide-react'
+import { Field, FormSection, Input, Select } from './ui'
 import { OptionRow } from './pickers'
 import { active, cx, uid, formatMoney } from '../lib/util'
-import { akcizUnit, itemAmount, RS_UNIT_OTHER, RS_VAT_TYPES, rsUnits, tonneUnit } from '../lib/rs'
+import { akcizUnit, isTonne, itemAmount, RS_VAT_TYPES, tonne } from '../lib/rs'
 import type { Database, ShipmentItem } from '../types'
 import type { NewRouteGood } from '../api'
 
-/** A goods line in the form: every value as typed. */
+/** A goods line in the form: every value as typed. The unit is always tonnes. */
 export interface GoodDraft {
   /** React key; stays the same while the form is open. */
   key: string
   name: string
   barCode: string
-  unitId: string
-  unitTxt: string
   price: string
   /** საქონლის ფასი typed in by hand; '' = quantity × price. */
   amount: string
@@ -35,12 +33,10 @@ export interface GoodDraft {
   quantityExt: string
 }
 
-export const blankGood = (d: Database): GoodDraft => ({
+export const blankGood = (): GoodDraft => ({
   key: uid('k'),
   name: '',
   barCode: '',
-  unitId: String(tonneUnit(d.rs)),
-  unitTxt: 'ტონა',
   price: '',
   amount: '',
   vatType: '0',
@@ -54,8 +50,6 @@ export const toDraft = (g: ShipmentItem): GoodDraft => ({
   key: uid('k'),
   name: g.name,
   barCode: g.barCode,
-  unitId: String(g.unitId),
-  unitTxt: g.unitTxt,
   price: String(g.price),
   amount: g.amount != null ? String(g.amount) : '',
   vatType: String(g.vatType),
@@ -65,10 +59,11 @@ export const toDraft = (g: ShipmentItem): GoodDraft => ({
   quantityExt: g.quantityExt ? String(g.quantityExt) : '',
 })
 
-/** The excise code of an excise line, when RS.ge's list has it: its bar code and unit are locked to it. */
+/** The excise code of an excise line, when RS.ge's list has it: its bar code is locked to it. */
 const akcizOf = (d: Database, g: GoodDraft) => (g.aId ? d.rs.akciz?.find((a) => String(a.id) === g.aId) : undefined)
 
-const strUnit = (u: { unitId: number; unitTxt: string }) => ({ unitId: String(u.unitId), unitTxt: u.unitTxt })
+/** Excise codes a route line can take: RS.ge fixes the line's unit to the code's, so only those in tonnes. */
+const tonneAkciz = (d: Database) => (d.rs.akciz ?? []).filter((a) => isTonne(akcizUnit(d.rs, a)))
 
 /** A number as typed (a comma is the decimal sign too); NaN when it isn't one, null when empty. */
 const numOf = (v: string) => (v.trim() ? Number(v.trim().replace(',', '.')) : null)
@@ -85,7 +80,6 @@ export function checkGoods(goods: GoodDraft[]): Record<string, string> {
     else if (seen.has(code)) e[at('barCode')] = 'ეს შტრიხკოდი მარშრუტზე უკვე არის'
     seen.add(code)
     if (!g.name.trim()) e[at('name')] = 'სავალდებულო ველი'
-    if (Number(g.unitId) === RS_UNIT_OTHER && !g.unitTxt.trim()) e[at('unitTxt')] = 'სავალდებულო ველი'
     const price = numOf(g.price)
     if (price == null || !(price >= 0)) e[at('price')] = 'შეიყვანე 0 ან მეტი'
     const amount = numOf(g.amount)
@@ -95,23 +89,21 @@ export function checkGoods(goods: GoodDraft[]): Record<string, string> {
     const ext = numOf(g.quantityExt)
     if (ext != null && !(ext > 0)) e[at('quantityExt')] = '0-ზე მეტი ან ცარიელი'
   }
-  if (!goods.length) e.goods = 'დაამატე მინიმუმ ერთი პროდუქტი'
+  if (!goods.length) e.goods = 'მიუთითე პროდუქტი'
+  else if (goods.length > 1) e.goods = 'მარშრუტზე მხოლოდ ერთი პროდუქტი შეიძლება — მოხსენი ზედმეტი'
   return e
 }
 
 /** The lines as the server takes them. Call after checkGoods passed. */
 export function fromDrafts(d: Database, goods: GoodDraft[]): NewRouteGood[] {
-  const units = rsUnits(d.rs)
   return goods.map((g) => {
     const a = akcizOf(d, g)
-    const unitId = a ? akcizUnit(d.rs, a).unitId : Number(g.unitId)
     const ext = numOf(g.quantityExt)
     const amount = numOf(g.amount)
     return {
       name: g.name.trim(),
       barCode: (a?.code ?? g.barCode).trim(),
-      unitId,
-      unitTxt: a ? akcizUnit(d.rs, a).unitTxt : unitId === RS_UNIT_OTHER ? g.unitTxt.trim() : (units.find((u) => u.id === unitId)?.name ?? g.unitTxt.trim()),
+      ...tonne(d.rs),
       price: numOf(g.price) ?? 0,
       ...(amount != null && { amount: Math.round(amount * 100) / 100 }),
       vatType: Number(g.vatType) as 0 | 1 | 2,
@@ -129,39 +121,32 @@ const money = (v: number | null) => (v != null && v >= 0 ? `${formatMoney(v)} �
 
 export function RouteGoodsEditor({ d, goods, onChange, errors, onClearError }: { d: Database; goods: GoodDraft[]; onChange: (g: GoodDraft[]) => void; errors: Record<string, string>; onClearError: (key: string) => void }) {
   const products = active(d.products)
-  const units = rsUnits(d.rs)
   const set = (key: string, patch: Partial<GoodDraft>) => {
     onChange(goods.map((g) => (g.key === key ? { ...g, ...patch } : g)))
     for (const f of Object.keys(patch)) onClearError(`${key}.${f}`)
     onClearError('goods')
   }
-  const akciz = d.rs.akciz ?? []
+  const akciz = tonneAkciz(d)
   /**
    * Marks the line as excise goods, as RS.ge's own form does: the bar code becomes the excise goods
-   * code and the unit the code's unit, both locked; the name is filled from the code (and stays editable).
+   * code, locked; the name is filled from the code (and stays editable).
    */
   const pickAkciz = (g: GoodDraft, id: string) => {
     const a = akciz.find((x) => String(x.id) === id)
     if (!a) return set(g.key, { aId: '', aTitle: '' })
-    set(g.key, { aId: id, aTitle: '', barCode: a.code, name: a.title, ...strUnit(akcizUnit(d.rs, a)) })
+    set(g.key, { aId: id, aTitle: '', barCode: a.code, name: a.title })
   }
-  /** Fills the line from a product of RS.ge's list; every field stays editable. */
+  /** Fills the line from a product of RS.ge's list (in tonnes, whatever unit RS.ge lists it in); every field stays editable. */
   const fill = (key: string, productId: string) => {
     const p = products.find((x) => x.id === productId)
     if (!p) return
-    // A unit RS.ge no longer lists goes in as "other" with its name.
-    const listed = units.some((u) => u.id === p.unitId)
-    const a = p.aId ? akciz.find((x) => x.id === p.aId) : undefined
+    const a = p.aId ? d.rs.akciz?.find((x) => x.id === p.aId) : undefined
     set(key, {
       // An excise product goes on the waybill under its excise goods code, as on RS.ge's form.
       barCode: a ? a.code : p.barCode,
       name: p.name,
-      ...(a ? strUnit(akcizUnit(d.rs, a)) : { unitId: String(listed ? p.unitId : RS_UNIT_OTHER), unitTxt: p.unitTxt }),
       aId: p.aId ? String(p.aId) : '',
       aTitle: p.aId ? (a ? `${a.code} · ${a.title}` : String(p.aId)) : '',
-      // The product's price and VAT type, when it has them; otherwise what is typed on the line stays.
-      ...(p.price != null && { price: String(p.price), amount: '' }),
-      ...(p.vatType != null && { vatType: String(p.vatType) }),
     })
   }
 
@@ -181,11 +166,6 @@ export function RouteGoodsEditor({ d, goods, onChange, errors, onClearError }: {
     // Only a new set of errors moves the open line.
   }, [errors])
 
-  const add = () => {
-    const g = blankGood(d)
-    onChange([...goods, g])
-    setOpenKey(g.key)
-  }
   const remove = (key: string) => {
     const rest = goods.filter((x) => x.key !== key)
     onChange(rest)
@@ -193,7 +173,7 @@ export function RouteGoodsEditor({ d, goods, onChange, errors, onClearError }: {
     if (rest.length === 1) setOpenKey(rest[0].key)
   }
 
-  // At least one goods line always stays: the only one can't be removed.
+  // Only a route saved with several lines (from before the one-product rule) shows this: one line always stays.
   const removeBtn = (key: string) =>
     goods.length > 1 && (
       <button type="button" onClick={() => remove(key)} className="grid size-7 shrink-0 place-items-center rounded-full text-slate-400 transition-colors hover:bg-rose-500/15 hover:text-rose-600" title="პროდუქტის მოხსნა" aria-label="პროდუქტის მოხსნა">
@@ -201,19 +181,46 @@ export function RouteGoodsEditor({ d, goods, onChange, errors, onClearError }: {
       </button>
     )
 
+  // Fills the open line from RS.ge's product list: a button of the section, not of one field, as everything on the line can come from it.
+  const openGood = goods.find((g) => g.key === openKey)
+  const taken = new Set(goods.filter((x) => x.key !== openKey).map((x) => x.barCode.trim().toLowerCase()))
+  const picker = openGood && products.length > 0 && (
+    <Select
+      searchable
+      rich
+      icon={
+        <>
+          <ListPlus className="size-4" />
+          RS.ge-ს სიიდან
+        </>
+      }
+      className="flex! h-7! w-auto! gap-1.5 rounded-full! px-2.5 text-[13px] font-medium text-brand-600! hover:bg-brand-500/10!"
+      aria-label="პროდუქტის არჩევა RS.ge-ს სიიდან"
+      value=""
+      onChange={(e) => fill(openGood.key, e.target.value)}
+    >
+      {products.map((x) => (
+        <option key={x.id} value={x.id} label={x.name} data-search={x.barCode} disabled={taken.has(x.barCode.toLowerCase())}>
+          <OptionRow
+            title={x.name}
+            sub={
+              <>
+                <span className="shrink-0 tabular-nums">{x.barCode}</span>
+              </>
+            }
+          />
+        </option>
+      ))}
+    </Select>
+  )
+
   return (
-    <div>
-      <p className="mb-1 ml-1 text-[12px] font-medium text-slate-600">პროდუქტები</p>
+    <FormSection title="პროდუქტი" action={picker}>
       <div className="space-y-2">
         {goods.map((g, i) => {
           const err = (f: keyof GoodDraft) => errors[`${g.key}.${f}`]
-          // Excise goods go under their excise goods code and unit, locked as on RS.ge's form.
-          const exc = akcizOf(d, g)
-          const locked = exc?.code
-          const lockedUnit = exc && akcizUnit(d.rs, exc)
-          const unitId = lockedUnit ? String(lockedUnit.unitId) : g.unitId
-          const other = Number(unitId) === RS_UNIT_OTHER
-          const unitName = lockedUnit?.unitTxt ?? (other ? g.unitTxt : (units.find((u) => String(u.id) === unitId)?.name ?? g.unitTxt))
+          // Excise goods go under their excise goods code, locked as on RS.ge's form.
+          const locked = akcizOf(d, g)?.code
           // საქონლის ფასი as RS.ge's form fills it: quantity × price, until one is typed in (a new quantity or price recalculates it).
           const q = numOf(g.quantity)
           const pr = numOf(g.price)
@@ -234,7 +241,7 @@ export function RouteGoodsEditor({ d, goods, onChange, errors, onClearError }: {
                       <span className="block truncate font-mono text-xs text-slate-500">{(locked ?? g.barCode).trim() || 'შტრიხკოდის გარეშე'}</span>
                     </span>
                     <span className="shrink-0 text-[13px] text-slate-600 tabular-nums">
-                      {g.quantity.trim() || '—'} {unitName} × {money(pr)} <span className="font-semibold text-slate-900">= {money(total)}</span>
+                      {g.quantity.trim() || '—'} ტ × {money(pr)} <span className="font-semibold text-slate-900">= {money(total)}</span>
                     </span>
                   </span>
                   {bad && <span className="shrink-0 text-xs font-medium text-rose-600">შესასწორებელია</span>}
@@ -245,8 +252,6 @@ export function RouteGoodsEditor({ d, goods, onChange, errors, onClearError }: {
             )
           }
 
-          // A product whose bar code is already on another line can't be picked again.
-          const taken = new Set(goods.filter((x) => x.key !== g.key).map((x) => x.barCode.trim().toLowerCase()))
           const showAkciz = akciz.length > 0 || !!g.aId
           // Filled-in extras stay in view; empty ones fold away behind "მეტი".
           const extrasSet = !!g.quantityExt.trim() || !!g.aId || !!err('quantityExt')
@@ -259,55 +264,35 @@ export function RouteGoodsEditor({ d, goods, onChange, errors, onClearError }: {
               return n
             })
 
-          return (
-            <div key={g.key} className="@container rounded-[12px] bg-slate-50 p-3 sm:p-4">
-              <div className="mb-3 flex items-center gap-2.5">
-                <LineNo n={i + 1} />
-                <button
-                  type="button"
-                  onClick={() => goods.length > 1 && setOpenKey(null)}
-                  className={cx('flex min-w-0 flex-1 items-center gap-1.5 text-left', goods.length > 1 && 'cursor-pointer')}
-                  aria-expanded
-                  title={goods.length > 1 ? 'ჩაკეცვა' : undefined}
-                >
-                  <span className={cx('truncate text-[14px] font-semibold', g.name.trim() ? 'text-slate-900' : 'text-slate-400')}>{g.name.trim() || 'ახალი პროდუქტი'}</span>
-                  {goods.length > 1 && <ChevronUp className="size-4 shrink-0 text-slate-400" />}
-                </button>
-                {removeBtn(g.key)}
-              </div>
+          const editing = manual || editAmount === g.key
 
-              <div className="animate-fade-in space-y-3">
+          return (
+            <div key={g.key} className={cx('@container overflow-hidden rounded-[12px] bg-slate-50', bad && goods.length > 1 && 'ring-2 ring-rose-500/60 ring-inset')}>
+              {goods.length > 1 && (
+                // Only a route saved with several lines (from before the one-product rule) has a header to fold it by.
+                <div className="hairline-b flex items-center gap-2.5 py-2 pr-2 pl-3">
+                  <button type="button" onClick={() => setOpenKey(null)} className="flex min-w-0 flex-1 cursor-pointer items-center gap-2.5 text-left" aria-expanded title="ჩაკეცვა">
+                    <LineNo n={i + 1} />
+                    <span className={cx('truncate text-[14px] font-semibold', g.name.trim() ? 'text-slate-900' : 'text-slate-400')}>{g.name.trim() || 'ახალი პროდუქტი'}</span>
+                    <ChevronUp className="size-4 shrink-0 text-slate-400" />
+                  </button>
+                  {removeBtn(g.key)}
+                </div>
+              )}
+
+              <div className="animate-fade-in space-y-3 p-3 sm:p-4">
                 {/* What it is */}
                 <div className="grid grid-cols-1 gap-3 @md:grid-cols-[minmax(0,1fr)_13rem]">
                   <Field label="დასახელება" error={err('name')}>
-                    <div className="relative">
-                      <Input value={g.name} placeholder="ღორღი 0–5 მმ" invalid={!!err('name')} className={products.length ? 'pr-11' : undefined} onChange={(e) => set(g.key, { name: e.target.value })} />
-                      {products.length > 0 && (
-                        <div className="absolute inset-y-0 right-1 flex items-center">
-                          <Select searchable rich icon={<Search className="size-4" />} title="RS.ge-ს პროდუქტების სიიდან" aria-label="RS.ge-ს პროდუქტების სიიდან" value="" onChange={(e) => fill(g.key, e.target.value)}>
-                            {products.map((x) => (
-                              <option key={x.id} value={x.id} label={x.name} data-search={x.barCode} disabled={taken.has(x.barCode.toLowerCase())}>
-                                <OptionRow
-                                  title={x.name}
-                                  sub={
-                                    <>
-                                      <span className="shrink-0 tabular-nums">{x.barCode}</span>
-                                      <span className="min-w-0 truncate">{[x.unitTxt, x.price != null && `${formatMoney(x.price)} ₾`].filter(Boolean).join(' · ')}</span>
-                                    </>
-                                  }
-                                />
-                              </option>
-                            ))}
-                          </Select>
-                        </div>
-                      )}
-                    </div>
+                    <Input value={g.name} placeholder="ღორღი 0–5 მმ" invalid={!!err('name')} onChange={(e) => set(g.key, { name: e.target.value })} />
                   </Field>
-                  <Field label={locked ? 'შტრიხკოდი (აქციზის კოდი)' : 'შტრიხკოდი'} error={err('barCode')}>
+                  <Field label="შტრიხკოდი" error={err('barCode')}>
                     <Input
                       value={locked ?? g.barCode}
                       readOnly={locked != null}
-                      title={locked != null ? 'აქციზური საქონლის კოდი — იცვლება აქციზის არჩევით' : undefined}
+                      placeholder="—"
+                      title={locked != null ? 'აქციზის კოდი — იცვლება აქციზის არჩევით' : undefined}
+                      suffix={locked != null ? <Lock className="size-3.5" /> : undefined}
                       className={cx('font-mono', locked != null && 'text-slate-500')}
                       invalid={!!err('barCode')}
                       onChange={(e) => set(g.key, { barCode: e.target.value })}
@@ -315,146 +300,124 @@ export function RouteGoodsEditor({ d, goods, onChange, errors, onClearError }: {
                   </Field>
                 </div>
 
-                {/* How much: quantity × unit price = line total */}
-                <div className="grid grid-cols-1 gap-3 @md:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)_minmax(0,1fr)]">
-                  <Field label="რაოდენობა" error={err('quantity')}>
-                    <div className={cx(compoundCls, err('quantity') && invalidCls)}>
-                      <input
-                        type="text"
-                        inputMode="decimal"
-                        value={g.quantity}
-                        placeholder="0"
-                        aria-invalid={!!err('quantity')}
-                        className={cx(bareCls, 'min-w-0 flex-1 text-right tabular-nums')}
-                        onChange={(e) => set(g.key, { quantity: e.target.value, amount: '' })}
-                      />
-                      <span className="my-2 w-px shrink-0 bg-slate-500/30" />
-                      <div className="w-[48%] shrink-0">
-                        <Select
-                          bare
-                          aria-label="საზომი ერთეული"
-                          searchable={units.length > 8}
-                          value={unitId}
-                          disabled={!!lockedUnit}
-                          title={lockedUnit ? 'აქციზური საქონლის ერთეული — იცვლება აქციზის არჩევით' : 'საზომი ერთეული'}
-                          onChange={(e) => set(g.key, { unitId: e.target.value })}
-                        >
-                          {units.map((u) => (
-                            <option key={u.id} value={String(u.id)}>
-                              {u.name}
-                            </option>
-                          ))}
-                        </Select>
-                      </div>
-                    </div>
+                {/* How much: always tonnes — the scale weighs in them and every waybill line is in them. */}
+                <div className="grid grid-cols-2 gap-3">
+                  <Field label="სავარაუდო წონა" error={err('quantity')}>
+                    <Input type="text" inputMode="decimal" value={g.quantity} placeholder="0" suffix="ტონა" invalid={!!err('quantity')} onChange={(e) => set(g.key, { quantity: e.target.value, amount: '' })} />
                   </Field>
-                  <Field label="× ერთეულის ფასი" error={err('price')}>
+                  <Field label="ფასი ტონაზე" error={err('price')}>
                     <Input type="text" inputMode="decimal" value={g.price} placeholder="0.00" suffix="₾" invalid={!!err('price')} onChange={(e) => set(g.key, { price: e.target.value, amount: '' })} />
                   </Field>
-                  <div>
-                    <Field label="= საქონლის ფასი" error={err('amount')}>
-                      {manual || editAmount === g.key ? (
+                </div>
+
+                {/* Tax: three choices, so a segmented control rather than a pop-up. Not a <label>: a click on it would pick the first choice. */}
+                <div>
+                  <span className="mb-1 ml-1 block text-[12px] font-medium text-slate-600">დაბეგვრის ტიპი</span>
+                  <div role="radiogroup" aria-label="დაბეგვრის ტიპი" className="grid h-11 grid-cols-3 gap-0.5 rounded-[10px] bg-fill p-[3px] sm:h-9 sm:rounded-[8px]">
+                    {RS_VAT_TYPES.map((v) => {
+                      const on = g.vatType === String(v.value)
+                      return (
+                        <button
+                          key={v.value}
+                          type="button"
+                          role="radio"
+                          aria-checked={on}
+                          onClick={() => set(g.key, { vatType: String(v.value) })}
+                          className={cx(
+                            'cursor-pointer truncate rounded-[8px] px-2 text-[14px] transition-all duration-150 focus-visible:outline-2 focus-visible:outline-brand-500 sm:rounded-[6px] sm:text-[13px]',
+                            on ? 'bg-surface font-semibold text-slate-900 shadow-[0_1px_2px_rgba(0,0,0,0.12),0_0_0_0.5px_rgba(0,0,0,0.04)]' : 'font-medium text-slate-600 hover:text-slate-900',
+                          )}
+                        >
+                          {v.label}
+                        </button>
+                      )
+                    })}
+                  </div>
+                </div>
+
+              </div>
+
+              {/* The line total, as on a receipt: quantity × price, or typed in by hand. */}
+              <div className="hairline-t flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-3 py-2.5 sm:px-4">
+                {!extrasSet ? (
+                  <button type="button" onClick={toggleMore} aria-expanded={extras} className="-ml-1.5 flex cursor-pointer items-center gap-1 rounded-full px-2 py-1 text-[13px] font-medium text-brand-600 transition-colors hover:bg-brand-500/10">
+                    <ChevronRight className={cx('size-4 transition-transform duration-200', extras && 'rotate-90')} />
+                    მეტი
+                  </button>
+                ) : (
+                  <span />
+                )}
+                <div className="ml-auto flex min-w-0 items-center gap-2">
+                  <span className="text-[13px] text-slate-500">საქონლის ფასი</span>
+                  {editing ? (
+                    <>
+                      <div className="w-36">
                         <Input
                           type="text"
                           inputMode="decimal"
                           value={g.amount}
                           placeholder={auto || '0.00'}
                           suffix="₾"
+                          aria-label="საქონლის ფასი"
                           autoFocus={editAmount === g.key && !manual}
                           invalid={!!err('amount')}
                           onBlur={() => setEditAmount(null)}
                           onChange={(e) => set(g.key, { amount: e.target.value })}
                         />
-                      ) : (
-                        // Worked out, not typed: plain text until it is clicked to be set by hand.
-                        <button
-                          type="button"
-                          onClick={() => setEditAmount(g.key)}
-                          title="რაოდენობა × ერთეულის ფასი — დააჭირე ხელით შესაცვლელად"
-                          className="group flex h-11 w-full cursor-text items-center justify-end gap-2 rounded-[10px] px-3 text-[16px] font-semibold text-slate-900 tabular-nums transition-colors hover:bg-fill sm:h-9 sm:rounded-[8px] sm:text-[14px]"
-                        >
-                          <Pencil className="size-3.5 text-slate-400 opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100" />
-                          {auto ? `${auto} ₾` : <span className="font-normal text-slate-400">—</span>}
+                      </div>
+                      {manual && auto && (
+                        <button type="button" onClick={() => set(g.key, { amount: '' })} className="grid size-7 shrink-0 cursor-pointer place-items-center rounded-full text-slate-500 transition-colors hover:bg-fill hover:text-brand-600" title={`გადათვლა: ${formatMoney(Number(auto))} ₾`} aria-label="გადათვლა">
+                          <RotateCcw className="size-3.5" />
                         </button>
                       )}
-                    </Field>
-                    {manual && !err('amount') && (
-                      <p className="mt-1 ml-1 text-xs text-slate-500">
-                        ხელით
-                        {auto && (
-                          <>
-                            {' · '}
-                            <button type="button" onClick={() => set(g.key, { amount: '' })} className="cursor-pointer font-medium text-brand-600 hover:underline" title="დაბრუნება: რაოდ. × ფასი">
-                              გადათვლა ({auto} ₾)
-                            </button>
-                          </>
-                        )}
-                      </p>
-                    )}
-                  </div>
+                    </>
+                  ) : (
+                    // Worked out, not typed: plain text until it is clicked to be set by hand.
+                    <button
+                      type="button"
+                      onClick={() => setEditAmount(g.key)}
+                      title="დააჭირე ხელით შესაცვლელად"
+                      className="group -mr-1.5 flex cursor-text items-center gap-1.5 rounded-[8px] px-1.5 text-[20px] leading-8 font-semibold tracking-[-0.01em] text-slate-900 tabular-nums transition-colors hover:bg-fill"
+                    >
+                      <Pencil className="size-3.5 text-slate-400 opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100" />
+                      {auto ? `${formatMoney(Number(auto))} ₾` : <span className="font-normal text-slate-400">—</span>}
+                    </button>
+                  )}
                 </div>
-
-                {/* Tax, and the unit's name when it is RS.ge's "other" */}
-                <div className="grid grid-cols-1 gap-3 @md:grid-cols-2">
-                  <Field label="დაბეგვრის ტიპი">
-                    <Select value={g.vatType} onChange={(e) => set(g.key, { vatType: e.target.value })}>
-                      {RS_VAT_TYPES.map((v) => (
-                        <option key={v.value} value={String(v.value)}>
-                          {v.label}
-                        </option>
-                      ))}
-                    </Select>
+                {err('amount') && <span className="w-full text-right text-xs text-rose-600">{err('amount')}</span>}
+              </div>
+              {/* Rarely used: folded away under "მეტი" until needed */}
+              {extras && (
+                <div className="animate-fade-in grid grid-cols-1 gap-3 px-3 pb-3 sm:px-4 sm:pb-4 @md:grid-cols-[13rem_minmax(0,1fr)]">
+                  <Field label="დამატებითი რაოდენობა" error={err('quantityExt')}>
+                    <Input type="text" inputMode="decimal" value={g.quantityExt} placeholder="—" invalid={!!err('quantityExt')} onChange={(e) => set(g.key, { quantityExt: e.target.value })} />
                   </Field>
-                  {other && (
-                    <Field label="ერთეულის სახელი" error={err('unitTxt')}>
-                      <Input value={lockedUnit?.unitTxt ?? g.unitTxt} readOnly={!!lockedUnit} className={cx(lockedUnit && 'text-slate-500')} placeholder="ტონა" invalid={!!err('unitTxt')} onChange={(e) => set(g.key, { unitTxt: e.target.value })} />
+                  {showAkciz && (
+                    <Field label="აქციზი">
+                      <Select searchable rich value={g.aId} onChange={(e) => pickAkciz(g, e.target.value)}>
+                        <option value="" label="არ არის აქციზური">
+                          <OptionRow icon={<Ban />} title="არ არის აქციზური" />
+                        </option>
+                        {g.aId && !akciz.some((a) => String(a.id) === g.aId) && (
+                          <option value={g.aId} label={g.aTitle || g.aId}>
+                            <OptionRow icon={<Stamp />} title={g.aTitle || g.aId} />
+                          </option>
+                        )}
+                        {akciz.map((a) => (
+                          <option key={a.id} value={String(a.id)} label={`${a.code} · ${a.title}`} data-search={a.code}>
+                            <OptionRow icon={<Stamp />} title={a.title} />
+                          </option>
+                        ))}
+                      </Select>
                     </Field>
                   )}
                 </div>
-
-                {/* Rarely used: folded away until needed */}
-                {!extrasSet && (
-                  <button type="button" onClick={toggleMore} aria-expanded={extras} className="-ml-1 flex cursor-pointer items-center gap-1 rounded-md px-1 py-0.5 text-[13px] font-medium text-brand-600 hover:bg-brand-500/10">
-                    <ChevronRight className={cx('size-4 transition-transform', extras && 'rotate-90')} />
-                    მეტი
-                    <span className="font-normal text-slate-500">· დამატებითი რაოდენობა{showAkciz && ', აქციზი'}</span>
-                  </button>
-                )}
-                {extras && (
-                  <div className={cx('animate-fade-in grid grid-cols-1 gap-3 @md:grid-cols-[13rem_minmax(0,1fr)]', extrasSet && 'border-t border-slate-500/15 pt-3')}>
-                    <Field label="დამატებითი რაოდენობა" error={err('quantityExt')}>
-                      <Input type="text" inputMode="decimal" value={g.quantityExt} placeholder="—" invalid={!!err('quantityExt')} onChange={(e) => set(g.key, { quantityExt: e.target.value })} />
-                    </Field>
-                    {showAkciz && (
-                      <Field label="აქციზი (მხოლოდ აქციზური საქონლისთვის)">
-                        <Select searchable rich value={g.aId} onChange={(e) => pickAkciz(g, e.target.value)}>
-                          <option value="" label="არ არის აქციზური">
-                            <OptionRow icon={<Ban />} title="არ არის აქციზური" />
-                          </option>
-                          {g.aId && !akciz.some((a) => String(a.id) === g.aId) && (
-                            <option value={g.aId} label={g.aTitle || g.aId}>
-                              <OptionRow icon={<Stamp />} title={g.aTitle || g.aId} />
-                            </option>
-                          )}
-                          {akciz.map((a) => (
-                            <option key={a.id} value={String(a.id)} label={`${a.code} · ${a.title}`} data-search={a.code}>
-                              <OptionRow icon={<Stamp />} title={a.title} />
-                            </option>
-                          ))}
-                        </Select>
-                      </Field>
-                    )}
-                  </div>
-                )}
-              </div>
+              )}
             </div>
           )
         })}
       </div>
-      <Button type="button" variant="secondary" size="sm" className="mt-2" icon={<Plus className="size-4" />} onClick={add}>
-        პროდუქტის დამატება
-      </Button>
       {errors.goods && <p className="mt-2 ml-1 text-xs text-rose-600">{errors.goods}</p>}
-    </div>
+    </FormSection>
   )
 }
