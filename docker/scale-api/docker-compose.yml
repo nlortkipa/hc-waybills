@@ -1,0 +1,58 @@
+# The scale (სასწორი) for local testing: the vendor's Web API, its SQL Server database and Adminer.
+#
+#   docker compose up -d
+#     Scale API  http://localhost:5080   (Swagger: /swagger)
+#     Adminer    http://localhost:8081   (browse the database)
+#     SQL Server localhost,1433          (DBeaver / Azure Data Studio)
+#
+# The vendor's files aren't in git: put their Service/ folder at the repo root (compiled API +
+# Service/DBi/*.mdf/.ldf). They're only read: the database is a copy inside the `mssqldata` volume.
+# Reset it with `docker compose down -v`.
+services:
+  mssql:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    environment:
+      ACCEPT_EULA: 'Y'
+      MSSQL_SA_PASSWORD: ${MSSQL_SA_PASSWORD:-Scale_test_1}
+      SCALE_DB: HCG-SCALES
+    volumes:
+      - ../../Service/DBi:/seed:ro
+      - ./init.sh:/init.sh:ro
+      - mssqldata:/var/opt/mssql
+    entrypoint: ['/bin/bash', '/init.sh']
+    ports:
+      - '${SQL_PORT:-1433}:1433'
+    healthcheck:
+      test: ['CMD-SHELL', 'test -f /var/opt/mssql/.attached']
+      interval: 3s
+      retries: 60
+
+  api:
+    image: mcr.microsoft.com/dotnet/aspnet:6.0
+    working_dir: /app
+    command: ['dotnet', 'Web.API.dll']
+    environment:
+      ASPNETCORE_URLS: http://+:80
+      # Overrides Service/appsettings.json (which points at the vendor's Windows server).
+      ConnectionStrings__DefaultConnection: Server=mssql;Database=HCG-SCALES;User Id=sa;Password=${MSSQL_SA_PASSWORD:-Scale_test_1};TrustServerCertificate=True;
+      SAP__StaticData__SellerCompanyCode: ${SELLER_COMPANY_CODE:-230866435}
+    volumes:
+      - ../../Service:/app:ro
+    ports:
+      - '${API_PORT:-5080}:80'
+    depends_on:
+      mssql:
+        condition: service_healthy
+
+  adminer:
+    image: adminer:4.8.1
+    environment:
+      ADMINER_DEFAULT_SERVER: mssql
+    ports:
+      - '${ADMINER_PORT:-8081}:8080'
+    depends_on:
+      mssql:
+        condition: service_healthy
+
+volumes:
+  mssqldata:
