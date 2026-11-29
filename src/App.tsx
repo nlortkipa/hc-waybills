@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import { useEffect, type ReactNode } from 'react'
 import { HashRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom'
 import { Layout } from './components/Layout'
 import { ToastProvider } from './components/toast'
@@ -26,6 +26,10 @@ function Guard({ roles, children }: { roles: Role[]; children: ReactNode }) {
 function AppRoutes() {
   const { user, restoring } = useSession()
   const { pathname } = useLocation()
+  // index.html's loading spinner stays until the saved login and its data are in.
+  useEffect(() => {
+    if (!restoring) document.getElementById('boot')?.remove()
+  }, [restoring])
   if (restoring) return null
   if (!user) return <Login />
   // A waybill on paper: no app chrome around it.

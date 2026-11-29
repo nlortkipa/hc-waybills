@@ -14,11 +14,12 @@
  * DEPLOY.md.
  */
 import './env.ts'
-import { createReadStream, existsSync, statSync } from 'node:fs'
+import { createReadStream, existsSync, readFileSync, statSync } from 'node:fs'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import { extname, join, normalize, sep } from 'node:path'
 import type { User } from '../src/types.ts'
 import { randomBytes } from 'node:crypto'
+import { brotliCompressSync, constants as zlib, gzipSync } from 'node:zlib'
 import { auth, checkServices, scheduledJobs, clearProducts, clearTrucks, HttpError, logs, pushPlates, readRsList, receiveRealWeight, receiveWeight, REF_COLLECTIONS, refs, rsTinName, rsWaybills, shipments, viewFor, type RefCollection } from './logic.ts'
 import { AUTO_CLOSE_MS, SCALE_CALLBACK_SECRET, SMS_TO_CONSOLE } from './config.ts'
 import { rsCache } from './rscache.ts'
@@ -145,7 +146,32 @@ function send(res: ServerResponse, status: number, data?: unknown) {
     res.writeHead(status).end()
     return
   }
-  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' }).end(JSON.stringify(data))
+  const json = Buffer.from(JSON.stringify(data))
+  const enc = json.length >= 1024 ? encodingFor(res.req) : null
+  const bodyOut = enc ? compress(json, enc, 4) : json
+  res
+    .writeHead(status, {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Content-Length': bodyOut.length,
+      Vary: 'Accept-Encoding',
+      ...(enc && { 'Content-Encoding': enc }),
+    })
+    .end(bodyOut)
+}
+
+/**
+ * Responses are compressed when the client accepts it: the app's script and the state it loads
+ * (logs above all) are mostly text and shrink to a fraction, which is most of a page load.
+ */
+type Encoding = 'br' | 'gzip'
+function encodingFor(req: IncomingMessage | undefined): Encoding | null {
+  const accept = String(req?.headers['accept-encoding'] ?? '')
+  return /\bbr\b/.test(accept) ? 'br' : /\bgzip\b/.test(accept) ? 'gzip' : null
+}
+function compress(buf: Buffer, enc: Encoding, brQuality: number): Buffer {
+  return enc === 'br'
+    ? brotliCompressSync(buf, { params: { [zlib.BROTLI_PARAM_QUALITY]: brQuality, [zlib.BROTLI_PARAM_SIZE_HINT]: buf.length } })
+    : gzipSync(buf, { level: brQuality >= 9 ? 9 : 6 })
 }
 
 const MIME: Record<string, string> = {
@@ -173,14 +199,38 @@ function serveStatic(pathname: string, res: ServerResponse) {
   // Built assets have hashed names and never change; everything else (index.html above all) is
   // checked on every load, so browsers and the Android app pick up a new build right away.
   const immutable = file.startsWith(join(DIST, 'assets') + sep)
-  res.writeHead(200, {
-    'Content-Type': MIME[extname(file)] ?? 'application/octet-stream',
-    'Content-Length': statSync(file).size,
-    'Cache-Control': immutable ? 'public, max-age=31536000, immutable' : 'no-cache',
-  })
-  createReadStream(file)
-    .on('error', () => res.destroy())
-    .pipe(res)
+  const type = MIME[extname(file)] ?? 'application/octet-stream'
+  const cacheControl = immutable ? 'public, max-age=31536000, immutable' : 'no-cache'
+  if (!COMPRESSIBLE.test(type)) {
+    // Fonts, images, the APK: already compressed, and the APK is big — streamed as they are.
+    res.writeHead(200, { 'Content-Type': type, 'Content-Length': statSync(file).size, 'Cache-Control': cacheControl })
+    createReadStream(file)
+      .on('error', () => res.destroy())
+      .pipe(res)
+    return
+  }
+  const enc = encodingFor(res.req)
+  const bodyOut = staticBody(file, enc)
+  res
+    .writeHead(200, {
+      'Content-Type': type,
+      'Content-Length': bodyOut.length,
+      'Cache-Control': cacheControl,
+      Vary: 'Accept-Encoding',
+      ...(enc && { 'Content-Encoding': enc }),
+    })
+    .end(bodyOut)
+}
+
+const COMPRESSIBLE = /^(text\/|application\/(json|javascript)|image\/svg)/
+/** The built files, read and compressed once (again only when a file changes on disk). */
+const staticCache = new Map<string, { mtime: number; raw: Buffer; br?: Buffer; gzip?: Buffer }>()
+function staticBody(file: string, enc: Encoding | null): Buffer {
+  const mtime = statSync(file).mtimeMs
+  let entry = staticCache.get(file)
+  if (!entry || entry.mtime !== mtime) staticCache.set(file, (entry = { mtime, raw: readFileSync(file) }))
+  if (!enc) return entry.raw
+  return (entry[enc] ??= compress(entry.raw, enc, 9))
 }
 
 const server = createServer((req, res) => {

@@ -73,6 +73,9 @@ export const db = {
 
 onAuthLost(() => db.clear())
 
+// A saved login: load the data right away, alongside the session check, instead of on the first poll.
+refresh().catch(() => {})
+
 const POLL_MS = 1500
 setInterval(() => {
   if (document.visibilityState === 'visible') refresh().catch(() => {})
