@@ -5,7 +5,7 @@
 import { useEffect } from 'react'
 import { canUseCarrier } from '../lib/route'
 import { active, shipmentUses } from '../lib/util'
-import type { Carrier, Database, RsListWaybill, RsRemoteWaybill, Shipment, ShipmentItem, User, WeightMode } from '../types'
+import type { Carrier, Database, RsListWaybill, RsRemoteWaybill, Shipment, ShipmentItem, User } from '../types'
 import { api, getToken, setToken } from './client'
 import { db, refresh } from './store'
 
@@ -183,8 +183,6 @@ export interface NewShipmentInput {
   truckId: string
   /** Quantity (estimated weight) of each goods line, in their order; missing = as the route has them. */
   quantities?: number[]
-  /** On an edit: whether `quantities` are the estimated weight or the real one (missing = estimated). */
-  weightMode?: WeightMode
 }
 
 export const shipments = {
@@ -197,6 +195,11 @@ export const shipments = {
   /** Changes a shipment: on RS.ge a draft is overwritten and an active waybill corrected. */
   async edit(id: string, input: NewShipmentInput) {
     await call('PUT', `/api/shipments/${encodeURIComponent(id)}`, input)
+  },
+
+  /** აწონვა: corrects an active or completed waybill to the real weight (tonnes, per goods line); then it is final. */
+  async weigh(id: string, quantities: number[]) {
+    await call('POST', `/api/shipments/${encodeURIComponent(id)}/weigh`, { quantities })
   },
 
   /** Activates a draft: now, or from `beginAt` (up to 3 days ahead). */

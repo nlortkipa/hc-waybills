@@ -47,15 +47,16 @@ own address. Every route picks its scale from a dropdown, and a shipment goes to
    is now our `POST /api/scale/weight`.
 4. The shipment page shows the estimated weight, the real weight and when it was weighed. Each call is
    listed on the API calls page as "სასწორი".
-5. A correction of an active or completed waybill has two modes, chosen on the edit form (რაოდენობა):
-   **სავარაუდო წონა** (estimated) and **რეალური წონა** (real). In real mode the quantity starts from the
-   weight the scale reported (kg → t, when the waybill has one goods line). In both modes RS.ge is
-   corrected to the quantity typed. The scale gets `"U"` with it only while the truck hasn't been weighed
+5. The edit form (კორექტირება) only takes the **estimated weight** (სავარაუდო წონა). The real weight is
+   entered with the separate **აწონვა** button on the shipment page (`POST /api/shipments/:id/weigh`,
+   `{ "quantities": [t, …] }`, one per goods line), on an active or completed waybill not yet weighed.
+   RS.ge is corrected to it. The scale gets `"U"` with it only while the truck hasn't been weighed
    (no real weight has arrived). After that, the scale is left alone and the history says so (see below
-   for why). The shipment records which mode its quantity is in (`weightMode`), and `scale.sentMode` says
+   for why). From then on the weight is locked: the edit form shows it but can't change it. The shipment
+   records which kind its quantity is (`weightMode`), and `scale.sentMode` says
    which kind of weight the scale last got.
    The list and the shipment page mark a shipment **აწონილია** when the scale reported its weight or its
-   waybill was corrected in real mode.
+   waybill was corrected with the real weight (აწონვა).
 
 Nothing goes to the scale by itself. Once RS.ge has numbered the waybill, the shipment page shows a
 **სასწორზე გაგზავნა** button on the scale step, and the order is sent (`I`) only when the user presses it
@@ -316,7 +317,7 @@ it on the shipment page and in the Excel export (column რეალური �
 
 `/api/scale/weight` above only records the weight next to the estimate. `POST /api/weight` is for the
 scale API, or another service later, to report a real weight that **corrects the waybill**, like
-რეალური წონა on the edit form: RS.ge gets the new quantity, the scale's order gets `"U"` while it hasn't
+the აწონვა button on the shipment page: RS.ge gets the new quantity, the scale's order gets `"U"` while it hasn't
 been weighed there, and the shipment counts as weighed. It needs no auth (open to anyone) and takes `{ "waybillNumber" | "waybillId", "weight", "unit"?: "kg" | "t" }`. The field names are
 provisional. The README (*Update the real weight*) has the curl example and the replies. Code:
 `receiveRealWeight` in `server/logic.ts`.

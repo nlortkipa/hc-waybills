@@ -91,6 +91,7 @@ const routes: [method: string, path: RegExp, handler: Handler, isPublic?: boolea
   ['POST', /^\/api\/shipments$/, async ({ body, user }) => ({ id: await shipments.create(body ?? {}, user) })],
   // Edits a shipment: on RS.ge a draft is overwritten and an active waybill corrected.
   ['PUT', /^\/api\/shipments\/([\w-]+)$/, ({ params, body, user }) => shipments.edit(params[0], body ?? {}, user)],
+  ['POST', /^\/api\/shipments\/([\w-]+)\/weigh$/, ({ params, body, user }) => shipments.weigh(params[0], body, user)],
   ['POST', /^\/api\/shipments\/([\w-]+)\/activate$/, ({ params, body, user }) => shipments.activate(params[0], body, user)],
   ['POST', /^\/api\/shipments\/([\w-]+)\/invoice$/, ({ params, user }) => shipments.invoice(params[0], user)],
   ['POST', /^\/api\/shipments\/([\w-]+)\/run$/, ({ params, user }) => void shipments.run(params[0], user).catch(() => {})],

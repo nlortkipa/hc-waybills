@@ -888,12 +888,6 @@ export interface NewShipmentInput {
    * route's (or, on the same route, the waybill's) as they are.
    */
   quantities?: number[]
-  /**
-   * On an edit: what `quantities` are. 'estimated' (the default) or 'real': the weight the truck
-   * actually carried, typed after weighing. Either way RS.ge is corrected; the scale only while the
-   * truck isn't weighed (after that it can't change the order, docs/scale-api.md).
-   */
-  weightMode?: WeightMode
 }
 
 /**
@@ -1097,7 +1091,7 @@ export const shipments = {
    * (and its goods and options), driver, truck and quantities. The driver of an active waybill is texted
    * again when the driver or truck changed. A cancelled or invoiced waybill can't be changed.
    */
-  async edit(id: string, body: Partial<NewShipmentInput>, user: User) {
+  async edit(id: string, body: Partial<NewShipmentInput>, user: User, opts: { real?: boolean } = {}) {
     // RS.ge's copy decides what may change: read it when none is held.
     const s = await current(id, user)
     noReport(user)
@@ -1121,7 +1115,8 @@ export const shipments = {
       )
         fail('აწონილ ზედნადებზე წონას ვერ შეცვლი')
     }
-    const weightMode: WeightMode = final ? (s.weightMode ?? 'estimated') : body.weightMode === 'real' ? 'real' : 'estimated'
+    // The edit form only takes the estimated weight; the real one comes only through weigh (აწონვა).
+    const weightMode: WeightMode = final ? (s.weightMode ?? 'estimated') : opts.real ? 'real' : 'estimated'
     // The real weight is known only once the truck has left: an active or completed waybill.
     if (weightMode === 'real' && !(active && onRs)) fail('რეალურ წონას მხოლოდ აქტიურ ან დასრულებულ ზედნადებზე შეიყვან')
     const x = { ...(await parseShipment(body, user, s)), weightMode }
@@ -1191,6 +1186,22 @@ export const shipments = {
     if (active && !final && scaleSent(sc)) void sendToScale(id, sc!.status === 'failed' && sc!.action === 'I' ? 'I' : 'U')
     else if (active && scaleWeighed(sc))
       patch(id, () => ({}), { level: 'info', message: 'სასწორზე შეკვეთა არ განახლდა — მანქანა უკვე აწონილია და სასწორი აწონილ შეკვეთას ვეღარ ცვლის' })
+  },
+
+  /**
+   * Weighing by hand (აწონვა): the waybill is corrected to the real weight the truck carried, one
+   * quantity (tonnes) per goods line. Its route, driver and truck stay. After this the weight is final.
+   */
+  async weigh(id: string, body: unknown, user: User) {
+    noReport(user)
+    const s = get(id, user)
+    if (s.status !== 'uploaded' || !s.rsWaybillId) fail('რეალურ წონას მხოლოდ აქტიურ ან დასრულებულ ზედნადებზე შეიყვან')
+    if (weighed(s)) fail('ზედნადები უკვე აწონილია — წონა აღარ იცვლება')
+    const raw = (body as { quantities?: unknown } | null)?.quantities
+    if (!Array.isArray(raw) || raw.length !== s.items.length) fail('შეიყვანე წონა ყველა საქონელზე')
+    const quantities = (raw as unknown[]).map((q) => Math.round(num(q, NaN) * 1000) / 1000)
+    if (quantities.some((q) => !(q > 0))) fail('წონა 0-ზე მეტი უნდა იყოს')
+    await shipments.edit(id, { routeId: s.routeId, driverId: s.driverId, truckId: s.truckId, quantities }, user, { real: true })
   },
 
   /**
@@ -1812,7 +1823,7 @@ export async function receiveRealWeight(body: unknown) {
   if (!(tonnes > 0)) refuse(400, 'weight rounds to 0 t')
   try {
     // As the edit form sends it: the same route, driver and truck, the real weight as the quantity.
-    await shipments.edit(s!.id, { routeId: s!.routeId, driverId: s!.driverId, truckId: s!.truckId, quantities: [tonnes], weightMode: 'real' }, WEIGHT_API_USER)
+    await shipments.weigh(s!.id, { quantities: [tonnes] }, WEIGHT_API_USER)
   } catch (e) {
     const status = e instanceof HttpError ? e.status : 500
     refuse(status === 500 ? 502 : status, (e as Error).message)

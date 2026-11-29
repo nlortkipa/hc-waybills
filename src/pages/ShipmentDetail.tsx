@@ -2,7 +2,7 @@ import { ArrowLeft, Ban, CalendarClock, CheckCheck, Copy, FileText, MessageSquar
 import { useEffect, useState, type ReactNode } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { shipments } from '../api'
-import { Badge, Button, Card, InfoRow, RefreshButton, ConfirmModal, DeleteButton, EmptyState, Input, Modal, Segmented, StepIcon } from '../components/ui'
+import { Badge, Button, Card, InfoRow, RefreshButton, ConfirmModal, DeleteButton, EmptyState, Field, Input, Modal, Segmented, StepIcon } from '../components/ui'
 import { useToast } from '../components/toast'
 import { canUseCarrier } from '../lib/route'
 import { cx, formatDateTime, formatNumber, fromTbilisiInput, toTbilisiInput, formatMoney } from '../lib/util'
@@ -12,9 +12,9 @@ import { SMS_DELIVERY, SMS_FINAL } from '../lib/sms'
 import { useDb } from '../api/store'
 import { openPrint } from '../lib/save'
 import { useUser } from '../session'
-import type { StepStatus } from '../types'
+import type { ShipmentItem, StepStatus } from '../types'
 
-type Dialog = null | 'activate' | 'close' | 'cancel' | 'delete' | 'invoice'
+type Dialog = null | 'activate' | 'close' | 'cancel' | 'delete' | 'invoice' | 'weigh'
 
 export function ShipmentDetail() {
   const { id } = useParams()
@@ -78,6 +78,8 @@ export function ShipmentDetail() {
   const onRs = s.status === 'uploaded' && !!s.rsWaybillId
   const type = s.rsRemote?.type ?? s.rsWaybill?.type ?? s.waybill?.type
   const begin = s.rsRemote?.beginAt ?? s.waybill?.beginAt
+  // აწონვა: the real weight, once, on an active or completed waybill not weighed yet (then it is locked).
+  const canWeigh = canAct && onRs && s.waybillState !== 'cancelled' && !s.invoiceId && !weighed(s) && s.items.length > 0
   const canInvoice = canAct && onRs && s.waybillState !== 'cancelled' && type !== 1 && !s.invoiceId
   // What was sent: kept only until RS.ge has the waybill (then RS.ge's copy is all there is).
   const w = s.rsWaybill
@@ -234,6 +236,11 @@ export function ShipmentDetail() {
           {admin && isActive && (
             <Button size="sm" icon={<CheckCheck className="size-3.5" />} onClick={() => setDialog('close')}>
               დასრულება
+            </Button>
+          )}
+          {canWeigh && (
+            <Button variant="secondary" size="sm" icon={<Scale className="size-3.5" />} onClick={() => setDialog('weigh')}>
+              აწონვა
             </Button>
           )}
           {canAct && editable(s) && (
@@ -468,6 +475,9 @@ export function ShipmentDetail() {
         title="წაიშალოს ზედნადები?"
         confirmLabel="წაშლა"
       />
+      {dialog === 'weigh' && (
+        <WeighModal items={s.items} busy={busy} onClose={() => setDialog(null)} onConfirm={(q) => void run(() => shipments.weigh(s.id, q), 'ზედნადები დაკორექტირდა რეალური წონით')} />
+      )}
       <InvoiceModal open={dialog === 'invoice'} busy={busy} begin={begin} onClose={() => setDialog(null)} onConfirm={() => void run(() => shipments.invoice(s.id), 'ანგარიშ-ფაქტურა გამოიწერა')} />
     </>
   )
@@ -538,6 +548,49 @@ export function ActivateModal({ open, busy, onClose, onConfirm }: { open: boolea
             {error && <p className="mt-1 ml-1 text-xs text-rose-600">{error}</p>}
           </div>
         )}
+      </div>
+    </Modal>
+  )
+}
+
+/** აწონვა: the real weight of each goods line (tonnes); the waybill is corrected to it and the weight locked. */
+function WeighModal({ items, busy, onClose, onConfirm }: { items: ShipmentItem[]; busy: boolean; onClose: () => void; onConfirm: (quantities: number[]) => void }) {
+  const [values, setValues] = useState<string[]>(() => items.map(() => ''))
+  const nums = values.map((v) => (v.trim() ? Number(v.trim().replace(',', '.')) : NaN))
+  const ok = nums.every((n) => Number.isFinite(n) && n > 0)
+  return (
+    <Modal
+      open
+      onClose={onClose}
+      title="აწონვა"
+      footer={
+        <>
+          <Button variant="secondary" onClick={onClose}>
+            გაუქმება
+          </Button>
+          <Button loading={busy} disabled={!ok} icon={<Scale className="size-4" />} onClick={() => onConfirm(nums.map((n) => Math.round(n * 1000) / 1000))}>
+            შენახვა
+          </Button>
+        </>
+      }
+    >
+      <div className="space-y-3 text-sm text-slate-600">
+        <p>ზედნადები დაკორექტირდება რეალური წონით. ამის შემდეგ წონას ვეღარ შეცვლი.</p>
+        {items.map((g, k) => (
+          <Field key={k} label={`${g.name} — სავარაუდო ${formatNumber(g.quantity, 3)}${g.unitTxt ? ` ${g.unitTxt}` : ''}`}>
+            <div className="flex items-center gap-2.5">
+              <Input
+                className="min-w-0 flex-1"
+                inputMode="decimal"
+                autoFocus={k === 0}
+                value={values[k]}
+                onChange={(e) => setValues((v) => v.map((x, i) => (i === k ? e.target.value : x)))}
+                aria-label={`${g.name} — რეალური წონა`}
+              />
+              {g.unitTxt && <span className="max-w-[40%] shrink-0 truncate text-sm text-slate-500">{g.unitTxt}</span>}
+            </div>
+          </Field>
+        ))}
       </div>
     </Modal>
   )
