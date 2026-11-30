@@ -102,3 +102,15 @@ export function fromTbilisiInput(v: string): string {
   const t = Date.parse(`${v}:00+04:00`)
   return Number.isFinite(t) ? new Date(t).toISOString() : ''
 }
+
+/**
+ * A product name without RS.ge's catalogue codes, for screens:
+ * 'არამინერალური ზეთები (340319100) _ ტონა _ (400)' → 'არამინერალური ზეთები'. Printouts keep the full name.
+ */
+export function productName(name: string): string {
+  const short = name.replace(/\s*\(\d+\)/g, '').replace(/\s+_\s.*$/, '').trim()
+  return short || name
+}
+
+/** A unit as written after a number: ტონა → ტ, anything else as it is. */
+export const unitShort = (unit?: string) => (unit && /^ტონ/.test(unit.trim()) ? 'ტ' : (unit ?? ''))

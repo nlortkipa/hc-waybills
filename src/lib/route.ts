@@ -1,5 +1,5 @@
 import type { Carrier, CarrierRoute, ShipmentItem, User } from '../types.ts'
-import { formatNumber } from './util.ts'
+import { formatNumber, productName, unitShort } from './util.ts'
 
 export interface ResolvedRoute {
   carrier?: Carrier
@@ -38,4 +38,4 @@ export const routeUsable = (carriers: Carrier[], r: CarrierRoute) => routeLive(c
 export const canUseCarrier = (user: User, carrierId: string) => user.role !== 'operator' || (user.carrierIds ?? []).includes(carrierId)
 
 /** Goods lines in one line of text: 'ღორღი 0–5 მმ 20 ტონა, ქვიშა 10 ტონა'. */
-export const goodsText = (goods: ShipmentItem[] | undefined) => (goods ?? []).map((g) => `${g.name} ${formatNumber(g.quantity, 3)}${g.unitTxt ? ` ${g.unitTxt}` : ''}`).join(', ')
+export const goodsText = (goods: ShipmentItem[] | undefined) => (goods ?? []).map((g) => `${productName(g.name)} ${formatNumber(g.quantity, 3)} ${unitShort(g.unitTxt)}`.trim()).join(', ')

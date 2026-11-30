@@ -3,7 +3,7 @@ import { useState, type FormEvent } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { rsPending, shipments, usableCarriers, useRsLoad, type NewShipmentInput } from '../api'
 import { Button, Card, EmptyState, Field, InfoRow, Input, PageHeader, Select } from '../components/ui'
-import { fmtPhone, formatDateTime, formatNumber, formatMoney } from '../lib/util'
+import { fmtPhone, formatDateTime, formatNumber, formatMoney, productName, unitShort } from '../lib/util'
 import { canUseCarrier, goodsText, routeAddresses, routeLabel, routeUsable } from '../lib/route'
 import { editable, itemAmount, rsMissing, weighed } from '../lib/rs'
 import { useToast } from '../components/toast'
@@ -264,19 +264,18 @@ function ShipmentForm({ seed, editing, copiedFrom }: { seed?: Seed; editing?: Sh
                 <div className="grid grid-cols-1 gap-5 @md:grid-cols-2">
                   {baseGoods.map((g, k) => {
                     return (
-                      <Field key={k} label={g.name} error={errors[`q${k}`]}>
-                        {/* The unit sits beside the box, not inside it: unit names (შეკვრა, კილოგრამი…) are too long for an inline suffix. */}
-                        <div className="flex items-center gap-2.5">
+                      <Field key={k} label={productName(g.name)} error={errors[`q${k}`]}>
+                        <div className="w-40">
                           <Input
-                            className="min-w-0 flex-1"
                             inputMode="decimal"
+                            placeholder="0"
                             value={qty[k] ?? ''}
                             onChange={setQty(k)}
                             disabled={final}
                             invalid={!!errors[`q${k}`]}
-                            aria-label={`${g.name} — წონა${g.unitTxt ? ` (${g.unitTxt})` : ''}`}
+                            suffix={unitShort(g.unitTxt) || undefined}
+                            aria-label={`${productName(g.name)} — წონა`}
                           />
-                          {g.unitTxt && <span className="max-w-[40%] shrink-0 truncate text-sm text-slate-500">{g.unitTxt}</span>}
                         </div>
                       </Field>
                     )
@@ -307,7 +306,7 @@ function ShipmentForm({ seed, editing, copiedFrom }: { seed?: Seed; editing?: Sh
               <InfoRow k="მარშრუტი" v={route ? routePickLabel(d, route) : undefined} />
               <InfoRow k="მძღოლი" v={driver ? `${driver.firstName} ${driver.lastName}` : undefined} />
               <InfoRow k="მანქანა" v={truck ? `${truck.plateNumber}${truck.trailerNumber ? ` · ${truck.trailerNumber}` : ''}` : undefined} mono />
-              {goods.length ? goods.map((g) => <InfoRow key={g.barCode} k={g.name} v={`${formatNumber(g.quantity, 3)}${g.unitTxt ? ` ${g.unitTxt}` : ''}`} />) : <InfoRow k="პროდუქტი" />}
+              {goods.length ? goods.map((g) => <InfoRow key={g.barCode} k={productName(g.name)} v={`${formatNumber(g.quantity, 3)} ${unitShort(g.unitTxt)}`.trim()} />) : <InfoRow k="პროდუქტი" />}
               {goods.length > 1 && <InfoRow k="სულ" v={formatNumber(total, 3)} />}
               <InfoRow k="თანხა" v={goods.length ? `${formatMoney(amount)} ₾` : undefined} />
             </dl>
@@ -378,7 +377,7 @@ function RouteOption({ d, route: r }: { d: Database; route: CarrierRoute }) {
         <span className="mt-1.5 block space-y-0.5 text-[13px] sm:mt-1 sm:space-y-0 sm:text-[12px]">
           {goods.map((g, i) => (
             <span key={i} className="block tabular-nums [overflow-wrap:anywhere]">
-              <span className={muted}>{g.name}: </span>
+              <span className={muted}>{productName(g.name)}: </span>
               {formatNumber(g.quantity, 3)}
               {g.unitTxt ? ` ${g.unitTxt}` : ''}
               {g.price || g.amount != null ? ` × ${formatMoney(g.price)} ₾ = ${formatMoney(itemAmount(g))} ₾` : ''}

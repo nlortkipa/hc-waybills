@@ -301,9 +301,9 @@ export function RouteGoodsEditor({ d, goods, onChange, errors, onClearError }: {
                 </div>
 
                 {/* How much: always tonnes — the scale weighs in them and every waybill line is in them. */}
-                <div className="grid grid-cols-2 gap-3">
+                <div className="grid grid-cols-2 gap-3 @md:max-w-sm">
                   <Field label="სავარაუდო წონა" error={err('quantity')}>
-                    <Input type="text" inputMode="decimal" value={g.quantity} placeholder="0" suffix="ტონა" invalid={!!err('quantity')} onChange={(e) => set(g.key, { quantity: e.target.value, amount: '' })} />
+                    <Input type="text" inputMode="decimal" value={g.quantity} placeholder="0" suffix="ტ" invalid={!!err('quantity')} onChange={(e) => set(g.key, { quantity: e.target.value, amount: '' })} />
                   </Field>
                   <Field label="ფასი ტონაზე" error={err('price')}>
                     <Input type="text" inputMode="decimal" value={g.price} placeholder="0.00" suffix="₾" invalid={!!err('price')} onChange={(e) => set(g.key, { price: e.target.value, amount: '' })} />

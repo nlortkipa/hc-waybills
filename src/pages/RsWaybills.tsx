@@ -7,7 +7,7 @@ import { Badge, Button, Card, ConfirmModal, DeleteButton, EmptyState, Input, Mod
 import { DateRange } from '../components/DateRange'
 import { useToast } from '../components/toast'
 import { RS_STATUS, waybillTypeLabel } from '../lib/rs'
-import { formatDateTime, formatNumber, shiftMonths, tbilisiDay, tbilisiStamp, formatMoney } from '../lib/util'
+import { formatDateTime, formatNumber, shiftMonths, tbilisiDay, tbilisiStamp, formatMoney, productName } from '../lib/util'
 import { downloadXlsx } from '../lib/xlsx'
 import { openPrint } from '../lib/save'
 import { useUser } from '../session'
@@ -390,7 +390,7 @@ function WaybillSheet({ id, side, onClose, onChanged }: { id: number; side: Side
                   {w.goods.map((g, k) => (
                     <tr key={k}>
                       <td className="px-3 py-2">
-                        <p className="text-slate-900">{g.name}</p>
+                        <p className="text-slate-900" title={g.name}>{productName(g.name)}</p>
                         <p className="font-mono text-xs text-slate-400">{g.barCode}</p>
                         <p className="text-xs text-slate-500 sm:hidden">{formatMoney(g.price)} ₾ / {g.unitTxt}</p>
                       </td>
@@ -412,7 +412,6 @@ function WaybillSheet({ id, side, onClose, onChanged }: { id: number; side: Side
                 </tfoot>
               </table>
             </div>
-            {w.fullAmountText && <p className="text-xs text-slate-500">{w.fullAmountText}</p>}
           </div>
         )}
       </Modal>

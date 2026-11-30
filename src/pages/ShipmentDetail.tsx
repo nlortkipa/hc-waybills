@@ -2,10 +2,10 @@ import { ArrowLeft, Ban, CalendarClock, CheckCheck, Copy, FileText, MessageSquar
 import { useEffect, useState, type ReactNode } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { shipments } from '../api'
-import { Badge, Button, Card, InfoRow, RefreshButton, ConfirmModal, DeleteButton, EmptyState, Field, Input, Modal, Segmented, StepIcon } from '../components/ui'
+import { Badge, Button, Card, InfoRow, RefreshButton, ConfirmModal, DeleteButton, EmptyState, Input, Modal, Segmented, StepIcon } from '../components/ui'
 import { useToast } from '../components/toast'
 import { canUseCarrier } from '../lib/route'
-import { cx, formatDateTime, formatNumber, fromTbilisiInput, toTbilisiInput, formatMoney } from '../lib/util'
+import { cx, formatDateTime, formatNumber, fromTbilisiInput, toTbilisiInput, formatMoney, productName, unitShort } from '../lib/util'
 import { useLookup } from '../lib/lookup'
 import { editable, itemAmount, MAX_DEFER_MS, plateKey, RS_STATUS, WEIGHED_LABEL, weighed } from '../lib/rs'
 import { SMS_DELIVERY, SMS_FINAL } from '../lib/sms'
@@ -334,7 +334,7 @@ export function ShipmentDetail() {
                         {(r?.goods ?? w?.goods ?? []).map((g, k) => (
                           <tr key={k}>
                             <td className="px-1 py-2">
-                              <p className="text-slate-900">{g.name}</p>
+                              <p className="text-slate-900" title={g.name}>{productName(g.name)}</p>
                               <p className="font-mono text-xs text-slate-400">{g.barCode}</p>
                               <p className="text-xs text-slate-500 sm:hidden">{formatMoney(g.price)} ₾ / {g.unitTxt}</p>
                             </td>
@@ -360,7 +360,6 @@ export function ShipmentDetail() {
                       </tfoot>
                     </table>
                   </div>
-                  {r?.fullAmountText && <p className="mt-1 text-xs text-slate-500">{r.fullAmountText}</p>}
                   <dl className="mt-3 divide-y divide-separator text-sm">
                     <InfoRow k="მყიდველი" v={(r ?? w)!.buyerName ? `${(r ?? w)!.buyerName} (${(r ?? w)!.buyerTin})` : (r ?? w)!.buyerTin} />
                     {r ? (
@@ -433,7 +432,7 @@ export function ShipmentDetail() {
               {s.items.map((i, k) => (
                 <InfoRow
                   key={k}
-                  k={i.name || 'პროდუქტი'}
+                  k={i.name ? productName(i.name) : 'პროდუქტი'}
                   sub={[i.barCode, i.aId ? `აქციზი ${i.aTitle || i.aId}` : ''].filter(Boolean).join(' · ')}
                   v={`${qtyText(i.quantity, i.unitTxt)} × ${formatMoney(i.price)} ₾ = ${formatMoney(itemAmount(i))} ₾${i.amount != null ? ' (ხელით)' : ''}${i.quantityExt ? ` · დამატ. ${formatNumber(i.quantityExt, 3)}` : ''}`}
                 />
@@ -574,23 +573,31 @@ function WeighModal({ items, busy, onClose, onConfirm }: { items: ShipmentItem[]
         </>
       }
     >
-      <div className="space-y-3 text-sm text-slate-600">
-        <p>ზედნადები დაკორექტირდება რეალური წონით. ამის შემდეგ წონას ვეღარ შეცვლი.</p>
+      <div className="space-y-1">
         {items.map((g, k) => (
-          <Field key={k} label={`${g.name} — სავარაუდო ${formatNumber(g.quantity, 3)}${g.unitTxt ? ` ${g.unitTxt}` : ''}`}>
-            <div className="flex items-center gap-2.5">
+          <label key={k} className="flex items-center gap-3 py-1.5">
+            <span className="min-w-0 flex-1">
+              <span className="block truncate text-[14px] font-medium text-slate-900" title={g.name}>
+                {productName(g.name)}
+              </span>
+              <span className="block text-[12px] text-slate-500 tabular-nums">
+                სავარაუდო {formatNumber(g.quantity, 3)} {unitShort(g.unitTxt)}
+              </span>
+            </span>
+            <span className="w-32 shrink-0">
               <Input
-                className="min-w-0 flex-1"
                 inputMode="decimal"
+                placeholder="0"
                 autoFocus={k === 0}
                 value={values[k]}
+                suffix={unitShort(g.unitTxt) || undefined}
                 onChange={(e) => setValues((v) => v.map((x, i) => (i === k ? e.target.value : x)))}
-                aria-label={`${g.name} — რეალური წონა`}
+                aria-label={`${productName(g.name)} — რეალური წონა`}
               />
-              {g.unitTxt && <span className="max-w-[40%] shrink-0 truncate text-sm text-slate-500">{g.unitTxt}</span>}
-            </div>
-          </Field>
+            </span>
+          </label>
         ))}
+        <p className="pt-1 text-[12px] text-slate-500">შენახვის შემდეგ წონა აღარ შეიცვლება.</p>
       </div>
     </Modal>
   )
