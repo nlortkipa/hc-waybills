@@ -1811,7 +1811,9 @@ export async function receiveRealWeight(body: unknown) {
   if (!number && !rsId) refuse(400, 'waybillNumber or waybillId is required')
   const weight = typeof raw === 'number' ? raw : Number(str(raw).replace(',', '.'))
   if (str(raw) === '' || !Number.isFinite(weight) || weight <= 0) refuse(400, 'weight must be a number above 0')
-  const s = db.get().shipments.find((x) => (number ? x.waybillNumber === number : String(x.rsWaybillId ?? '') === rsId))
+  // With RS.ge's copy filled in: once a waybill is on RS.ge its goods are read from there, not stored.
+  const found = db.get().shipments.find((x) => (number ? x.waybillNumber === number : String(x.rsWaybillId ?? '') === rsId))
+  const s = found && withRs(found)
   if (!s) refuse(404, `No shipment with waybill ${number ? `number ${number}` : `ID ${rsId}`}`)
   shipmentId = s!.id
   if (s!.items.length !== 1) refuse(409, 'The waybill has several goods lines: one weight cannot be applied')
