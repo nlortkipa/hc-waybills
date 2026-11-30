@@ -77,10 +77,10 @@ and the shipment shows as **აწონილია**:
 ```bash
 curl -X POST http://localhost:8787/api/weight \
   -H "Content-Type: application/json" \
-  -d '{"waybillNumber": "0912345678", "weight": 16240, "unit": "kg"}'
+  -d '{"waybillNumber": "0912345678", "weight": 16240}'
 ```
 
-`weight` is in kg by default (`"unit": "t"` for tonnes). You can send `waybillId` (RS.ge's internal ID)
+`weight` is in kg; it is converted to tonnes automatically (16240 → 16.24 t). You can send `waybillId` (RS.ge's internal ID)
 instead of `waybillNumber`. The reply is `{"ok":true,...}`, or `{"error":"..."}` with status 400 (invalid
 or can't be corrected), 404 (no such waybill), 409 (several goods lines, or already weighed) or 502
 (RS.ge refused).

@@ -1787,11 +1787,11 @@ const WEIGHT_API_USER: User = { id: 'weight-api', firstName: 'Weight', lastName:
 
 /**
  * A real weight from another service (POST /api/weight, open to anyone: no key):
- * { waybillNumber | waybillId, weight, unit? }. It does what a user does on the edit form with
+ * { waybillNumber | waybillId, weight }. It does what a user does on the edit form with
  * რეალური წონა: the waybill is corrected on RS.ge to that weight (and the scale's order with it, while
  * the truck hasn't been weighed there), and the shipment counts as weighed from then on.
  * waybillNumber is RS.ge's waybill number (the scale's DocEntry), waybillId RS.ge's internal ID.
- * weight is in kilograms unless unit is "t"; the waybill holds tonnes. The field names are provisional
+ * weight is always in kilograms and converted to tonnes, which the waybill holds. The field names are provisional
  * until the real service's are known.
  */
 export async function receiveRealWeight(body: unknown) {
@@ -1799,9 +1799,8 @@ export async function receiveRealWeight(body: unknown) {
   const b = (body ?? {}) as Record<string, unknown>
   const number = str(b.waybillNumber)
   const rsId = str(b.waybillId)
-  const unit = str(b.unit).toLowerCase() || 'kg'
   const raw = b.weight
-  const request = { waybillNumber: number || undefined, waybillId: rsId || undefined, weight: raw, unit }
+  const request = { waybillNumber: number || undefined, waybillId: rsId || undefined, weight: raw }
   const endpoint = 'POST /api/weight'
   let shipmentId: string | undefined
   const done = (ok: boolean, response: Record<string, unknown>) => log({ service: 'Scale', direction: 'in', endpoint, request, response, ok, durationMs: Date.now() - started, shipmentId })
@@ -1810,7 +1809,6 @@ export async function receiveRealWeight(body: unknown) {
     throw new HttpError(status, message)
   }
   if (!number && !rsId) refuse(400, 'waybillNumber or waybillId is required')
-  if (unit !== 'kg' && unit !== 't') refuse(400, 'unit must be "kg" or "t"')
   const weight = typeof raw === 'number' ? raw : Number(str(raw).replace(',', '.'))
   if (str(raw) === '' || !Number.isFinite(weight) || weight <= 0) refuse(400, 'weight must be a number above 0')
   const s = db.get().shipments.find((x) => (number ? x.waybillNumber === number : String(x.rsWaybillId ?? '') === rsId))
@@ -1819,7 +1817,7 @@ export async function receiveRealWeight(body: unknown) {
   if (s!.items.length !== 1) refuse(409, 'The waybill has several goods lines: one weight cannot be applied')
   // Weighed already (by the scale, or corrected with the real weight): its weight is final, as on the edit form.
   if (weighed(s!)) refuse(409, 'The waybill is already weighed: its weight cannot change')
-  const tonnes = Math.round((unit === 'kg' ? weight / 1000 : weight) * 1000) / 1000
+  const tonnes = Math.round(weight / 1000 * 1000) / 1000
   if (!(tonnes > 0)) refuse(400, 'weight rounds to 0 t')
   try {
     // As the edit form sends it: the same route, driver and truck, the real weight as the quantity.

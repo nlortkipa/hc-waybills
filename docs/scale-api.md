@@ -318,7 +318,7 @@ it on the shipment page and in the Excel export (column რეალური �
 `/api/scale/weight` above only records the weight next to the estimate. `POST /api/weight` is for the
 scale API, or another service later, to report a real weight that **corrects the waybill**, like
 the აწონვა button on the shipment page: RS.ge gets the new quantity, the scale's order gets `"U"` while it hasn't
-been weighed there, and the shipment counts as weighed. It needs no auth (open to anyone) and takes `{ "waybillNumber" | "waybillId", "weight", "unit"?: "kg" | "t" }`. The field names are
+been weighed there, and the shipment counts as weighed. It needs no auth (open to anyone) and takes `{ "waybillNumber" | "waybillId", "weight" }` (kg, converted to tonnes). The field names are
 provisional. The README (*Update the real weight*) has the curl example and the replies. Code:
 `receiveRealWeight` in `server/logic.ts`.
 
