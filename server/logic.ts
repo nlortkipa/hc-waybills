@@ -1771,7 +1771,7 @@ export function receiveWeight(authorization: string | undefined, body: unknown) 
   // Signed as .NET writes it: DocEntry, the weight as a plain integer, the secret.
   const expected = createHash('sha256').update(`${docEntry}${String(rawWeight)}${SCALE_CALLBACK_SECRET}`).digest('base64')
   if (!sameText(signature, expected)) refuse(401, 'Bad signature')
-  const s = db.get().shipments.find((x) => x.waybillNumber === docEntry)
+  const s = byWaybillNumber(docEntry)
   if (!s) refuse(404, `No shipment with waybill number ${docEntry}`)
   const sc = s!.scale
   patch(s!.id, (y) => ({ scale: { ...(y.scale ?? { status: 'ok' as const }), weight, weighedAt: nowIso() } }), {
@@ -1794,6 +1794,12 @@ const WEIGHT_API_USER: User = { id: 'weight-api', firstName: 'Weight', lastName:
  * weight is always in kilograms and converted to tonnes, which the waybill holds. The field names are provisional
  * until the real service's are known.
  */
+/** The shipment whose waybill has this number: stored on it, or only in RS.ge's copy (as the pages show it). */
+function byWaybillNumber(number: string): Shipment | undefined {
+  const all = db.get().shipments
+  return all.find((x) => x.waybillNumber === number) ?? all.find((x) => !x.waybillNumber && x.rsWaybillId && withRs(x).waybillNumber === number)
+}
+
 export async function receiveRealWeight(body: unknown) {
   const started = Date.now()
   const b = (body ?? {}) as Record<string, unknown>
@@ -1812,7 +1818,7 @@ export async function receiveRealWeight(body: unknown) {
   const weight = typeof raw === 'number' ? raw : Number(str(raw).replace(',', '.'))
   if (str(raw) === '' || !Number.isFinite(weight) || weight <= 0) refuse(400, 'weight must be a number above 0')
   // With RS.ge's copy filled in: once a waybill is on RS.ge its goods are read from there, not stored.
-  const found = db.get().shipments.find((x) => (number ? x.waybillNumber === number : String(x.rsWaybillId ?? '') === rsId))
+  const found = number ? byWaybillNumber(number) : db.get().shipments.find((x) => String(x.rsWaybillId ?? '') === rsId)
   const s = found && withRs(found)
   if (!s) refuse(404, `No shipment with waybill ${number ? `number ${number}` : `ID ${rsId}`}`)
   shipmentId = s!.id
