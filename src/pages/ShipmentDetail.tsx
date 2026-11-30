@@ -79,7 +79,9 @@ export function ShipmentDetail() {
   const type = s.rsRemote?.type ?? s.rsWaybill?.type ?? s.waybill?.type
   const begin = s.rsRemote?.beginAt ?? s.waybill?.beginAt
   // აწონვა: the real weight, once, on an active or completed waybill not weighed yet (then it is locked).
-  const canWeigh = canAct && onRs && s.waybillState !== 'cancelled' && !s.invoiceId && !weighed(s) && s.items.length > 0
+  // An admin may still override a weighed one: only RS.ge is corrected, nothing goes to the scale.
+  const reweigh = weighed(s)
+  const canWeigh = canAct && onRs && s.waybillState !== 'cancelled' && !s.invoiceId && (!reweigh || admin) && s.items.length > 0
   const canInvoice = canAct && onRs && s.waybillState !== 'cancelled' && type !== 1 && !s.invoiceId
   // What was sent: kept only until RS.ge has the waybill (then RS.ge's copy is all there is).
   const w = s.rsWaybill
@@ -240,7 +242,7 @@ export function ShipmentDetail() {
           )}
           {canWeigh && (
             <Button variant="secondary" size="sm" icon={<Scale className="size-3.5" />} onClick={() => setDialog('weigh')}>
-              აწონვა
+              {reweigh ? 'წონის შეცვლა' : 'აწონვა'}
             </Button>
           )}
           {canAct && editable(s) && (
@@ -475,7 +477,7 @@ export function ShipmentDetail() {
         confirmLabel="წაშლა"
       />
       {dialog === 'weigh' && (
-        <WeighModal items={s.items} busy={busy} onClose={() => setDialog(null)} onConfirm={(q) => void run(() => shipments.weigh(s.id, q), 'ზედნადები დაკორექტირდა რეალური წონით')} />
+        <WeighModal items={s.items} override={reweigh} busy={busy} onClose={() => setDialog(null)} onConfirm={(q) => void run(() => shipments.weigh(s.id, q), 'ზედნადები დაკორექტირდა რეალური წონით')} />
       )}
       <InvoiceModal open={dialog === 'invoice'} busy={busy} begin={begin} onClose={() => setDialog(null)} onConfirm={() => void run(() => shipments.invoice(s.id), 'ანგარიშ-ფაქტურა გამოიწერა')} />
     </>
@@ -566,15 +568,16 @@ export function ActivateModal({ open, busy, onClose, onConfirm }: { open: boolea
 }
 
 /** აწონვა: the real weight of each goods line (tonnes); the waybill is corrected to it and the weight locked. */
-function WeighModal({ items, busy, onClose, onConfirm }: { items: ShipmentItem[]; busy: boolean; onClose: () => void; onConfirm: (quantities: number[]) => void }) {
-  const [values, setValues] = useState<string[]>(() => items.map(() => ''))
+function WeighModal({ items, override, busy, onClose, onConfirm }: { items: ShipmentItem[]; override: boolean; busy: boolean; onClose: () => void; onConfirm: (quantities: number[]) => void }) {
+  // Overriding a weighed waybill starts from the weight it has.
+  const [values, setValues] = useState<string[]>(() => items.map((g) => (override ? String(g.quantity) : '')))
   const nums = values.map((v) => (v.trim() ? Number(v.trim().replace(',', '.')) : NaN))
   const ok = nums.every((n) => Number.isFinite(n) && n > 0)
   return (
     <Modal
       open
       onClose={onClose}
-      title="აწონვა"
+      title={override ? 'წონის შეცვლა' : 'აწონვა'}
       footer={
         <>
           <Button variant="secondary" onClick={onClose}>
@@ -594,7 +597,7 @@ function WeighModal({ items, busy, onClose, onConfirm }: { items: ShipmentItem[]
                 {productName(g.name)}
               </span>
               <span className="block text-[12px] text-slate-500 tabular-nums">
-                სავარაუდო {formatNumber(g.quantity, 3)} {unitShort(g.unitTxt)}
+                {override ? 'ახლა' : 'სავარაუდო'} {formatNumber(g.quantity, 3)} {unitShort(g.unitTxt)}
               </span>
             </span>
             <span className="w-32 shrink-0">
@@ -610,7 +613,7 @@ function WeighModal({ items, busy, onClose, onConfirm }: { items: ShipmentItem[]
             </span>
           </label>
         ))}
-        <p className="pt-1 text-[12px] text-slate-500">შენახვის შემდეგ წონა აღარ შეიცვლება.</p>
+        <p className="pt-1 text-[12px] text-slate-500">{override ? 'შეიცვლება მხოლოდ RS.ge-ზე — სასწორზე არაფერი გაიგზავნება.' : 'შენახვის შემდეგ წონა აღარ შეიცვლება.'}</p>
       </div>
     </Modal>
   )

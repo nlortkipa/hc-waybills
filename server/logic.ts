@@ -1091,7 +1091,7 @@ export const shipments = {
    * (and its goods and options), driver, truck and quantities. The driver of an active waybill is texted
    * again when the driver or truck changed. A cancelled or invoiced waybill can't be changed.
    */
-  async edit(id: string, body: Partial<NewShipmentInput>, user: User, opts: { real?: boolean } = {}) {
+  async edit(id: string, body: Partial<NewShipmentInput>, user: User, opts: { real?: boolean; override?: boolean } = {}) {
     // RS.ge's copy decides what may change: read it when none is held.
     const s = await current(id, user)
     noReport(user)
@@ -1109,14 +1109,16 @@ export const shipments = {
     if (final) {
       if (str(body.routeId) !== s.routeId) fail('აწონილ ზედნადებზე მარშრუტს ვერ შეცვლი')
       const typed = body.quantities
+      // An admin's override (weigh on a weighed waybill) is the one way its weight still changes.
       if (
+        !opts.override &&
         typed != null &&
         (!Array.isArray(typed) || typed.length !== s.items.length || typed.some((q, k) => Math.round(num(q, NaN) * 1000) / 1000 !== s.items[k].quantity))
       )
         fail('აწონილ ზედნადებზე წონას ვერ შეცვლი')
     }
     // The edit form only takes the estimated weight; the real one comes only through weigh (აწონვა).
-    const weightMode: WeightMode = final ? (s.weightMode ?? 'estimated') : opts.real ? 'real' : 'estimated'
+    const weightMode: WeightMode = opts.override ? 'real' : final ? (s.weightMode ?? 'estimated') : opts.real ? 'real' : 'estimated'
     // The real weight is known only once the truck has left: an active or completed waybill.
     if (weightMode === 'real' && !(active && onRs)) fail('რეალურ წონას მხოლოდ აქტიურ ან დასრულებულ ზედნადებზე შეიყვან')
     const x = { ...(await parseShipment(body, user, s)), weightMode }
@@ -1130,7 +1132,7 @@ export const shipments = {
     const next: Shipment = { ...s, ...x }
     const payload = buildWaybill(db.get(), next)
     const changes = describeEdit(db.get(), s, x)
-    const modeNote = weightMode === 'real' && !final ? ' (რეალური წონა)' : ''
+    const modeNote = opts.override ? ' (რეალური წონა შეცვალა ადმინისტრატორმა)' : weightMode === 'real' && !final ? ' (რეალური წონა)' : ''
     if (!onRs) {
       patch(id, () => ({ ...x, rsWaybill: payload }), { level: 'info', message: `რეისი შეიცვალა${changes.length ? ` — ${changes.join('; ')}` : ''}` })
       return
@@ -1182,26 +1184,30 @@ export const shipments = {
     // weighed order can't change there: a U would start a second order and weighing (docs/scale-api.md).
     const sc = stored(id).scale
     // An I the scale refused never made an order there: the corrected one goes as I again, not U.
-    // Nothing goes to the scale once the waybill was weighed.
+    // Nothing goes to the scale once the waybill was weighed, an admin's weight override included.
     if (active && !final && scaleSent(sc)) void sendToScale(id, sc!.status === 'failed' && sc!.action === 'I' ? 'I' : 'U')
+    else if (opts.override) patch(id, () => ({}), { level: 'info', message: 'სასწორზე არაფერი გაიგზავნა — შეიცვალა მხოლოდ RS.ge-ზე' })
     else if (active && scaleWeighed(sc))
       patch(id, () => ({}), { level: 'info', message: 'სასწორზე შეკვეთა არ განახლდა — მანქანა უკვე აწონილია და სასწორი აწონილ შეკვეთას ვეღარ ცვლის' })
   },
 
   /**
    * Weighing by hand (აწონვა): the waybill is corrected to the real weight the truck carried, one
-   * quantity (tonnes) per goods line. Its route, driver and truck stay. After this the weight is final.
+   * quantity (tonnes) per goods line. Its route, driver and truck stay. After this the weight is final,
+   * except that an admin may weigh it again (override): RS.ge is corrected, the scale gets nothing.
    */
   async weigh(id: string, body: unknown, user: User) {
     noReport(user)
     const s = get(id, user)
     if (s.status !== 'uploaded' || !s.rsWaybillId) fail('რეალურ წონას მხოლოდ აქტიურ ან დასრულებულ ზედნადებზე შეიყვან')
-    if (weighed(s)) fail('ზედნადები უკვე აწონილია — წონა აღარ იცვლება')
+    // The weight API acts as an admin but never overrides (receiveRealWeight refuses a weighed waybill).
+    const override = weighed(s)
+    if (override && (user.role !== 'admin' || user.id === WEIGHT_API_USER.id)) fail('ზედნადები უკვე აწონილია — წონას მხოლოდ ადმინისტრატორი შეცვლის')
     const raw = (body as { quantities?: unknown } | null)?.quantities
     if (!Array.isArray(raw) || raw.length !== s.items.length) fail('შეიყვანე წონა ყველა საქონელზე')
     const quantities = (raw as unknown[]).map((q) => Math.round(num(q, NaN) * 1000) / 1000)
     if (quantities.some((q) => !(q > 0))) fail('წონა 0-ზე მეტი უნდა იყოს')
-    await shipments.edit(id, { routeId: s.routeId, driverId: s.driverId, truckId: s.truckId, quantities }, user, { real: true })
+    await shipments.edit(id, { routeId: s.routeId, driverId: s.driverId, truckId: s.truckId, quantities }, user, { real: true, override })
   },
 
   /**

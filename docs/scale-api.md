@@ -52,7 +52,9 @@ own address. Every route picks its scale from a dropdown, and a shipment goes to
    `{ "quantities": [t, …] }`, one per goods line), on an active or completed waybill not yet weighed.
    RS.ge is corrected to it. The scale gets `"U"` with it only while the truck hasn't been weighed
    (no real weight has arrived). After that, the scale is left alone and the history says so (see below
-   for why). From then on the weight is locked: the edit form shows it but can't change it. The shipment
+   for why). From then on the weight is locked: the edit form shows it but can't change it. Only an admin can still
+   override it (**წონის შეცვლა**, the same `POST /api/shipments/:id/weigh`): RS.ge is corrected, and the scale
+   gets nothing. The shipment
    records which kind its quantity is (`weightMode`), and `scale.sentMode` says
    which kind of weight the scale last got.
    The list and the shipment page mark a shipment **აწონილია** when the scale reported its weight or its
