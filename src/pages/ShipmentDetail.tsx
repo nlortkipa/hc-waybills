@@ -482,9 +482,22 @@ export function ShipmentDetail() {
   )
 }
 
+/** Whether `begin` has passed; re-renders the moment it does, so a modal left open unlocks by itself. */
+function useStarted(begin?: string) {
+  const at = begin ? Date.parse(begin) : NaN
+  const [, tick] = useState(0)
+  const started = !(at > Date.now())
+  useEffect(() => {
+    if (started) return
+    const id = setTimeout(() => tick((n) => n + 1), Math.min(at - Date.now() + 250, 2 ** 31 - 1))
+    return () => clearTimeout(id)
+  }, [at, started])
+  return started
+}
+
 /** Issuing the invoice of a waybill: possible once its transport has started. */
 export function InvoiceModal({ open, busy, begin, onClose, onConfirm }: { open: boolean; busy: boolean; begin?: string; onClose: () => void; onConfirm: () => void }) {
-  const started = !begin || Date.parse(begin) <= Date.now()
+  const started = useStarted(begin)
   return (
     <Modal
       open={open}
@@ -609,7 +622,7 @@ export function CloseModal({ open, busy, number, begin, onClose, onConfirm }: { 
   const [at, setAt] = useState(() => toTbilisiInput())
   const iso = fromTbilisiInput(at)
   const t = Date.parse(iso)
-  const notStarted = !!begin && Date.parse(begin) > Date.now()
+  const notStarted = !useStarted(begin)
   const error =
     mode === 'at' ? (!iso ? 'აირჩიე დრო' : t > Date.now() + 60_000 ? 'მიწოდება მომავალში ვერ იქნება' : begin && t < Date.parse(begin) ? 'მიწოდება ტრანსპორტირების დაწყებამდე ვერ იქნება' : '') : ''
   return (
