@@ -1091,7 +1091,7 @@ export const shipments = {
    * (and its goods and options), driver, truck and quantities. The driver of an active waybill is texted
    * again when the driver or truck changed. A cancelled or invoiced waybill can't be changed.
    */
-  async edit(id: string, body: Partial<NewShipmentInput>, user: User, opts: { real?: boolean; override?: boolean } = {}) {
+  async edit(id: string, body: Partial<NewShipmentInput>, user: User, opts: { real?: boolean; override?: boolean; fromScale?: boolean } = {}) {
     // RS.ge's copy decides what may change: read it when none is held.
     const s = await current(id, user)
     noReport(user)
@@ -1184,7 +1184,9 @@ export const shipments = {
     // weighed order can't change there: a U would start a second order and weighing (docs/scale-api.md).
     const sc = stored(id).scale
     // An I the scale refused never made an order there: the corrected one goes as I again, not U.
-    // Nothing goes to the scale once the waybill was weighed, an admin's weight override included.
+    // Nothing goes to the scale once the waybill was weighed, an admin's weight override included, nor
+    // when the weight came from the scale itself (its order is weighed there: a U would start a second one).
+    if (opts.fromScale) return
     if (active && !final && scaleSent(sc)) void sendToScale(id, sc!.status === 'failed' && sc!.action === 'I' ? 'I' : 'U')
     else if (opts.override) patch(id, () => ({}), { level: 'info', message: 'სასწორზე არაფერი გაიგზავნა — შეიცვალა მხოლოდ RS.ge-ზე' })
     else if (active && scaleWeighed(sc))
@@ -1196,18 +1198,18 @@ export const shipments = {
    * quantity (tonnes) per goods line. Its route, driver and truck stay. After this the weight is final,
    * except that an admin may weigh it again (override): RS.ge is corrected, the scale gets nothing.
    */
-  async weigh(id: string, body: unknown, user: User) {
+  async weigh(id: string, body: unknown, user: User, opts: { fromScale?: boolean } = {}) {
     noReport(user)
     const s = get(id, user)
     if (s.status !== 'uploaded' || !s.rsWaybillId) fail('რეალურ წონას მხოლოდ აქტიურ ან დასრულებულ ზედნადებზე შეიყვან')
-    // The weight API acts as an admin but never overrides (receiveRealWeight refuses a weighed waybill).
+    // The scale's weight acts as an admin but never overrides (receiveRealWeight refuses a weighed waybill).
     const override = weighed(s)
     if (override && (user.role !== 'admin' || user.id === WEIGHT_API_USER.id)) fail('ზედნადები უკვე აწონილია — წონას მხოლოდ ადმინისტრატორი შეცვლის')
     const raw = (body as { quantities?: unknown } | null)?.quantities
     if (!Array.isArray(raw) || raw.length !== s.items.length) fail('შეიყვანე წონა ყველა საქონელზე')
     const quantities = (raw as unknown[]).map((q) => Math.round(num(q, NaN) * 1000) / 1000)
     if (quantities.some((q) => !(q > 0))) fail('წონა 0-ზე მეტი უნდა იყოს')
-    await shipments.edit(id, { routeId: s.routeId, driverId: s.driverId, truckId: s.truckId, quantities }, user, { real: true, override })
+    await shipments.edit(id, { routeId: s.routeId, driverId: s.driverId, truckId: s.truckId, quantities }, user, { real: true, override, fromScale: opts.fromScale })
   },
 
   /**
@@ -1751,68 +1753,37 @@ function sameText(a: string, b: string) {
   return x.length === y.length && timingSafeEqual(x, y)
 }
 
-/**
- * The real weight from the scale (POST /api/scale/weight): the scale's operator weighed the truck and
- * the scale posts { DocEntry, Weight, Signature } to its SAP:API:URL:Output, with Basic auth
- * (SAP:API:Auth:User/Pass) and Signature = Base64(SHA-256(DocEntry + Weight + SAP:API:Secret)).
- * DocEntry is the waybill number; Weight a whole number (kilograms).
- */
-export function receiveWeight(authorization: string | undefined, body: unknown) {
-  if (!SCALE_CALLBACK_SECRET) throw new HttpError(404, 'Not found')
-  const started = Date.now()
-  const b = (body ?? {}) as Record<string, unknown>
-  const docEntry = str(b.DocEntry ?? b.docEntry)
-  const rawWeight = b.Weight ?? b.weight
-  const signature = str(b.Signature ?? b.signature)
-  const request = { DocEntry: docEntry, Weight: rawWeight, Signature: signature ? '••••••' : '' }
-  const endpoint = 'POST /api/scale/weight'
-  const refuse = (status: number, message: string, shipmentId?: string): never => {
-    log({ service: 'Scale', direction: 'in', endpoint, request, response: { http: status, error: message }, ok: false, durationMs: Date.now() - started, shipmentId })
-    throw new HttpError(status, message)
-  }
-  const basic = `Basic ${Buffer.from(`${SCALE_CALLBACK_USER}:${SCALE_CALLBACK_PASSWORD}`).toString('base64')}`
-  if (!sameText(authorization ?? '', basic)) refuse(401, 'Unauthorized')
-  const weight = typeof rawWeight === 'number' ? rawWeight : Number(str(rawWeight))
-  if (!docEntry || str(rawWeight) === '' || !Number.isFinite(weight)) refuse(400, 'DocEntry and Weight are required')
-  // Signed as .NET writes it: DocEntry, the weight as a plain integer, the secret.
-  const expected = createHash('sha256').update(`${docEntry}${String(rawWeight)}${SCALE_CALLBACK_SECRET}`).digest('base64')
-  if (!sameText(signature, expected)) refuse(401, 'Bad signature')
-  const s = byWaybillNumber(docEntry)
-  if (!s) refuse(404, `No shipment with waybill number ${docEntry}`)
-  const sc = s!.scale
-  patch(s!.id, (y) => ({ scale: { ...(y.scale ?? { status: 'ok' as const }), weight, weighedAt: nowIso() } }), {
-    level: 'success',
-    message: `სასწორმა დააბრუნა რეალური წონა: ${weight} კგ${sc?.estimated != null ? ` (${sc.sentMode === 'real' ? 'გაგზავნილი' : 'სავარაუდო'} ${tonnes(sc.estimated)})` : ''}${sc?.weight != null ? ` — წინა: ${sc.weight} კგ` : ''}`,
-  })
-  log({ service: 'Scale', direction: 'in', endpoint, request, response: { http: 200, ok: true }, ok: true, durationMs: Date.now() - started, shipmentId: s!.id })
-  return { ok: true }
-}
+/** Who the scale's real weight acts as: an admin, so it may correct any carrier's waybill. */
+const WEIGHT_API_USER: User = { id: 'weight-api', firstName: 'სასწორი', lastName: '', phone: '', email: '', role: 'admin' }
 
-/** Who a real weight posted to /api/weight acts as: an admin, so it may correct any carrier's waybill. */
-const WEIGHT_API_USER: User = { id: 'weight-api', firstName: 'Weight', lastName: 'API', phone: '', email: '', role: 'admin' }
-
-/**
- * A real weight from another service (POST /api/weight, open to anyone: no key):
- * { waybillNumber | waybillId, weight }. It does what a user does on the edit form with
- * რეალური წონა: the waybill is corrected on RS.ge to that weight (and the scale's order with it, while
- * the truck hasn't been weighed there), and the shipment counts as weighed from then on.
- * waybillNumber is RS.ge's waybill number (the scale's DocEntry), waybillId RS.ge's internal ID.
- * weight is always in kilograms and converted to tonnes, which the waybill holds. The field names are provisional
- * until the real service's are known.
- */
 /** The shipment whose waybill has this number: stored on it, or only in RS.ge's copy (as the pages show it). */
 function byWaybillNumber(number: string): Shipment | undefined {
   const all = db.get().shipments
   return all.find((x) => x.waybillNumber === number) ?? all.find((x) => !x.waybillNumber && x.rsWaybillId && withRs(x).waybillNumber === number)
 }
 
-export async function receiveRealWeight(body: unknown) {
+/**
+ * The real weight from the scale (POST /api/weight). The scale's operator calls the scale API's
+ * SAP_FinishWeighingProcess with { DocEntry, Weight }; the scale API signs it and posts it to its
+ * SAP:API:URL:Output (this endpoint) as Integration.SAP.SapAPI.SendOutput does:
+ *
+ *   Authorization: Basic base64(SAP:API:Auth:User + ":" + SAP:API:Auth:Pass)
+ *   { "DocEntry": "<waybill number>", "Weight": <int, kg>, "Signature": Base64(SHA-256(ASCII(DocEntry + Weight + SAP:API:Secret))) }
+ *
+ * The waybill is corrected on RS.ge to that weight (in tonnes), as with the აწონვა button, and the
+ * shipment counts as weighed. Nothing is sent back to the scale's order.
+ *
+ * The scale API counts any 2xx as success and puts any other reply's body, verbatim, into the `error`
+ * its caller sees (an empty body would read as success), so every refusal carries a message, in Georgian.
+ */
+export async function receiveRealWeight(authorization: string | undefined, body: unknown) {
+  if (!SCALE_CALLBACK_SECRET) throw new HttpError(404, 'Not found')
   const started = Date.now()
   const b = (body ?? {}) as Record<string, unknown>
-  const number = str(b.waybillNumber)
-  const rsId = str(b.waybillId)
-  const raw = b.weight
-  const request = { waybillNumber: number || undefined, waybillId: rsId || undefined, weight: raw }
+  const docEntry = str(b.DocEntry ?? b.docEntry)
+  const raw = b.Weight ?? b.weight
+  const signature = str(b.Signature ?? b.signature)
+  const request = { DocEntry: docEntry, Weight: raw, Signature: signature ? '••••••' : '' }
   const endpoint = 'POST /api/weight'
   let shipmentId: string | undefined
   const done = (ok: boolean, response: Record<string, unknown>) => log({ service: 'Scale', direction: 'in', endpoint, request, response, ok, durationMs: Date.now() - started, shipmentId })
@@ -1820,28 +1791,37 @@ export async function receiveRealWeight(body: unknown) {
     done(false, { http: status, error: message })
     throw new HttpError(status, message)
   }
-  if (!number && !rsId) refuse(400, 'waybillNumber or waybillId is required')
-  const weight = typeof raw === 'number' ? raw : Number(str(raw).replace(',', '.'))
-  if (str(raw) === '' || !Number.isFinite(weight) || weight <= 0) refuse(400, 'weight must be a number above 0')
+  const basic = `Basic ${Buffer.from(`${SCALE_CALLBACK_USER}:${SCALE_CALLBACK_PASSWORD}`).toString('base64')}`
+  if (!sameText(authorization ?? '', basic)) refuse(401, 'არასწორი მომხმარებელი ან პაროლი (SAP:API:Auth:User/Pass)')
+  const weight = typeof raw === 'number' ? raw : Number(str(raw))
+  if (!docEntry || str(raw) === '' || !Number.isFinite(weight)) refuse(400, 'DocEntry და Weight აუცილებელია')
+  // Signed as .NET writes it: DocEntry, the weight as a plain integer, the secret.
+  const expected = createHash('sha256').update(`${docEntry}${String(raw)}${SCALE_CALLBACK_SECRET}`).digest('base64')
+  if (!sameText(signature, expected)) refuse(401, 'არასწორი ხელმოწერა (SAP:API:Secret)')
+  if (!(weight > 0)) refuse(400, 'Weight 0-ზე მეტი უნდა იყოს (კილოგრამებში)')
+  const found = byWaybillNumber(docEntry)
   // With RS.ge's copy filled in: once a waybill is on RS.ge its goods are read from there, not stored.
-  const found = number ? byWaybillNumber(number) : db.get().shipments.find((x) => String(x.rsWaybillId ?? '') === rsId)
   const s = found && withRs(found)
-  if (!s) refuse(404, `No shipment with waybill ${number ? `number ${number}` : `ID ${rsId}`}`)
+  if (!s) refuse(404, `ზედნადები №${docEntry} ვერ მოიძებნა`)
   shipmentId = s!.id
-  if (s!.items.length !== 1) refuse(409, 'The waybill has several goods lines: one weight cannot be applied')
+  if (s!.items.length !== 1) refuse(409, `ზედნადებ №${docEntry}-ზე რამდენიმე საქონელია — ერთი წონა ვერ ჩაიწერება`)
   // Weighed already (by the scale, or corrected with the real weight): its weight is final, as on the edit form.
-  if (weighed(s!)) refuse(409, 'The waybill is already weighed: its weight cannot change')
-  const tonnes = Math.round(weight / 1000 * 1000) / 1000
-  if (!(tonnes > 0)) refuse(400, 'weight rounds to 0 t')
+  if (weighed(s!)) refuse(409, `ზედნადები №${docEntry} უკვე აწონილია — წონას მხოლოდ ადმინისტრატორი შეცვლის საიტიდან`)
+  const tonnes = Math.round(weight) / 1000
   try {
-    // As the edit form sends it: the same route, driver and truck, the real weight as the quantity.
-    await shipments.weigh(s!.id, { quantities: [tonnes] }, WEIGHT_API_USER)
+    // As the აწონვა button sends it: the same route, driver and truck, the real weight as the quantity.
+    await shipments.weigh(s!.id, { quantities: [tonnes] }, WEIGHT_API_USER, { fromScale: true })
   } catch (e) {
     const status = e instanceof HttpError ? e.status : 500
     refuse(status === 500 ? 502 : status, (e as Error).message)
   }
+  // When and what the scale weighed, shown on the shipment page next to the corrected waybill.
+  patch(s!.id, (y) => ({ scale: { ...(y.scale ?? { status: 'ok' as const }), weight: Math.round(weight), weighedAt: nowIso() } }), {
+    level: 'success',
+    message: `სასწორმა დააბრუნა რეალური წონა: ${Math.round(weight)} კგ — ზედნადები დაკორექტირდა ${tonnes} ტ-ზე`,
+  })
   done(true, { http: 200, ok: true, quantity: tonnes })
-  return { ok: true, shipmentId, waybillNumber: s!.waybillNumber, quantity: tonnes }
+  return { ok: true, waybillNumber: docEntry, quantity: tonnes }
 }
 
 /**

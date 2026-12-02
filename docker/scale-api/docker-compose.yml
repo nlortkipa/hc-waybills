@@ -1,7 +1,7 @@
 # The scale (სასწორი) for local testing: the vendor's Web API, its SQL Server database and Adminer.
 #
 #   docker compose up -d
-#     Scale API  http://localhost:5080   (Swagger: /swagger)
+#     Scale API  http://localhost:5080   (Swagger: /swagger); a real weight goes to our http://localhost:8787/api/weight
 #     Adminer    http://localhost:8081   (browse the database)
 #     SQL Server localhost,1433          (DBeaver / Azure Data Studio)
 #
@@ -30,14 +30,27 @@ services:
   api:
     image: mcr.microsoft.com/dotnet/aspnet:6.0
     working_dir: /app
-    command: ['dotnet', 'Web.API.dll']
+    # The vendor's files are read-only; they're copied (without the database) so the copy's
+    # Integration.dll.config can be fixed: its SAP:API:URL:Output line has no value= in the vendor's
+    # copy, and here it points at our backend's POST /api/weight (where a real weight goes).
+    command:
+      - bash
+      - -c
+      - >-
+        tar -C /svc --exclude=./DBi -cf - . | tar -C /app -xf - &&
+        sed -Ei 's#<add key="SAP:API:URL:Output"[^>]*/>#<add key="SAP:API:URL:Output" value="'"$$SCALE_OUTPUT_URL"'" />#' Integration.dll.config &&
+        exec dotnet Web.API.dll
+    extra_hosts:
+      - host.docker.internal:host-gateway
     environment:
       ASPNETCORE_URLS: http://+:80
+      # Where SAP_FinishWeighingProcess posts the real weight: our backend (npm run dev) on the host.
+      SCALE_OUTPUT_URL: ${SCALE_OUTPUT_URL:-http://host.docker.internal:8787/api/weight}
       # Overrides Service/appsettings.json (which points at the vendor's Windows server).
       ConnectionStrings__DefaultConnection: Server=mssql;Database=HCG-SCALES;User Id=sa;Password=${MSSQL_SA_PASSWORD:-Scale_test_1};TrustServerCertificate=True;
       SAP__StaticData__SellerCompanyCode: ${SELLER_COMPANY_CODE:-230866435}
     volumes:
-      - ../../Service:/app:ro
+      - ../../Service:/svc:ro
     ports:
       - '${API_PORT:-5080}:80'
     depends_on:

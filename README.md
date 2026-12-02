@@ -69,21 +69,37 @@ Tables to watch after a send: `InputFiles`, `InputFileData`, `WeighingProcesses`
 `WeighingProcessFacts`. SQL Server is also on `localhost,1433` for DBeaver. To start the database again
 from the vendor's files, run `docker compose down -v`.
 
-### Update the real weight
+### Report a real weight (testing the scale)
 
-When a truck has been weighed, post its real weight to the backend. RS.ge's waybill is corrected to it
-and the shipment shows as **აწონილია**:
+When a truck has been weighed, the scale reports its real weight to our backend, which corrects the
+RS.ge waybill to it and marks the shipment **აწონილია**. To do it by hand, with the scale API and
+`npm run dev` both running:
 
-```bash
-curl -X POST http://localhost:8787/api/weight \
-  -H "Content-Type: application/json" \
-  -d '{"waybillNumber": "0912345678", "weight": 16240}'
-```
+1. Open the scale's Swagger, **http://localhost:5080/swagger**.
+2. **`POST /auth/token`** → *Try it out* → *Execute*. Copy the token it returns.
+3. Press **Authorize** (top right), paste the token, *Authorize*.
+4. **`POST /WeighingProcess/SAP_FinishWeighingProcess`** → *Try it out*, with this body:
 
-`weight` is in kg; it is converted to tonnes automatically (16240 → 16.24 t). You can send `waybillId` (RS.ge's internal ID)
-instead of `waybillNumber`. The reply is `{"ok":true,...}`, or `{"error":"..."}` with status 400 (invalid
-or can't be corrected), 404 (no such waybill), 409 (several goods lines, or already weighed) or 502
-(RS.ge refused).
+   ```json
+   { "docEntry": "1026231035", "weight": 15870 }
+   ```
+
+   | Field | What to put |
+   |---|---|
+   | `docEntry` | The waybill number (shown on the shipment page). The waybill must be active or completed and not weighed yet. |
+   | `weight` | The real weight in **kg**, a whole number (15870 → 15.87 t). A decimal is refused by the scale. |
+   | `signature` | Leave it out: the scale signs the data itself. |
+
+5. *Execute*. The scale forwards it to our `POST /api/weight` and shows our answer:
+   - `"success": true`: RS.ge's waybill now has 15.87 t, and the shipment's history says so.
+   - `"success": false`: `error` says why, e.g. `ზედნადები №… ვერ მოიძებნა` (no such waybill) or
+     `… უკვე აწონილია` (weighed already: only an admin can change it, from the shipment page).
+
+For this to work, our `.env` must have `SCALE_CALLBACK_USER`, `SCALE_CALLBACK_PASSWORD` and
+`SCALE_CALLBACK_SECRET` equal to the scale's `SAP:API:Auth:User`, `SAP:API:Auth:Pass` and `SAP:API:Secret`
+(in `Service/Integration.dll.config`). The local scale posts to `http://host.docker.internal:8787/api/weight`;
+set `SCALE_OUTPUT_URL` before `docker compose up` to send it elsewhere. Details:
+[docs/scale-api.md](docs/scale-api.md#3-the-real-weight-sap_finishweighingprocess-then-our-post-apiweight).
 
 ## More
 

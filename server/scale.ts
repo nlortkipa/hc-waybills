@@ -9,7 +9,7 @@
  * of its route's scale. A shipment is sent once RS.ge gives its waybill a number (the number is the order's DocEntry) with
  * the estimated weight (the waybill's quantity); the scale's operator weighs the truck, and the scale
  * posts the real weight back to SCALE_API's "SAP:API:URL:Output" address, which is our
- * POST /api/scale/weight (see receiveWeight in ./logic.ts).
+ * POST /api/weight (see receiveRealWeight in ./logic.ts).
  *
  * Every call goes to the integration log (the token is never logged).
  */

@@ -27,8 +27,9 @@ sequenceDiagram
     API-->>App: { success, body, error }
     Op->>DB: Truck weighed (WeighingProcessFacts, status changes)
     Op->>API: POST /WeighingProcess/SAP_FinishWeighingProcess { DocEntry, Weight }
-    API->>App: POST /api/scale/weight { DocEntry, Weight, Signature } (Basic auth)
-    App-->>API: 200 { ok: true }
+    API->>App: POST /api/weight { DocEntry, Weight, Signature } (Basic auth)
+    App->>RS: Correct the waybill to the real weight
+    App-->>API: 200 { ok: true, … }
 ```
 
 Scales are a reference list in the app (**ცნობარები → სასწორი**): each has its **ID** (the factory code
@@ -44,7 +45,8 @@ own address. Every route picks its scale from a dropdown, and a shipment goes to
    order gets `"D"`.
 3. The scale's operator weighs the truck. The weighing app calls `SAP_FinishWeighingProcess`, and the
    API forwards the **real weight** to the address in its `SAP:API:URL:Output` setting. That address
-   is now our `POST /api/scale/weight`.
+   is our `POST /api/weight`, which **corrects the waybill on RS.ge** to that weight, like the აწონვა
+   button (see section 3).
 4. The shipment page shows the estimated weight, the real weight and when it was weighed. Each call is
    listed on the API calls page as "სასწორი".
 5. The edit form (კორექტირება) only takes the **estimated weight** (სავარაუდო წონა). The real weight is
@@ -82,22 +84,23 @@ database was upgraded to v31) fails the send with a message saying so, until its
 |---|---|
 | `SCALE_CALLBACK_USER` | Must equal the scale's `SAP:API:Auth:User` |
 | `SCALE_CALLBACK_PASSWORD` | Must equal the scale's `SAP:API:Auth:Pass` |
-| `SCALE_CALLBACK_SECRET` | Must equal the scale's `SAP:API:Secret`. Empty means `/api/scale/weight` answers 404. |
+| `SCALE_CALLBACK_SECRET` | Must equal the scale's `SAP:API:Secret`. Empty means `/api/weight` answers 404. |
 | `SCALE_TRUCK_CODE` | Optional. The scale's transport code for our trucks. Default `T00002`, the scale's `SAP:StaticData:CarCode`. |
 
 **On the scale (`Integration.dll.config`)**, point the output at our server:
 
 ```xml
-<add key="SAP:API:URL:Output" value="https://<our server>/api/scale/weight" />
+<add key="SAP:API:URL:Output" value="https://<our server>/api/weight" />
 ```
 
 > The copy in `Service/Integration.dll.config` has this line broken (`<add key="SAP:API:URL:Output" http://…/>`,
 > with no `value=`). .NET can't read a config file like that, so `SAP_FinishWeighingProcess` fails until
-> the line is fixed.
+> the line is fixed. The local Docker setup (`docker/scale-api`) fixes it in its own copy and points it at
+> `http://host.docker.internal:8787/api/weight` (override with `SCALE_OUTPUT_URL`).
 
 The servers must be able to reach each other. Our server needs to reach every scale's API address (on
 Vercel, that means each scale API has to be reachable from the internet). The scale needs to reach our
-`/api/scale/weight`.
+`/api/weight`.
 
 **Reference data the scale has to have**, or it refuses the order:
 
@@ -268,61 +271,62 @@ Weighing statuses (`WeighingProcessStatuses`):
 | 6 | რეალიზებული |
 | 7 | დასრულებული |
 
-## 3. The real weight: `SAP_FinishWeighingProcess`, then our `/api/scale/weight`
+## 3. The real weight: `SAP_FinishWeighingProcess`, then our `POST /api/weight`
 
-The scale's weighing app (not ours) calls the API when the truck has been weighed:
+The scale's weighing app (or, for testing, a person in the scale's Swagger) calls the API when the truck
+has been weighed:
 
 `POST /WeighingProcess/SAP_FinishWeighingProcess` (Bearer JWT):
 
 ```json
-{ "DocEntry": "276170", "Weight": 16020 }
+{ "DocEntry": "1026231035", "Weight": 15870 }
 ```
 
-`Weight` is a whole number (`int`), which means kilograms. The API forwards it to `SAP:API:URL:Output` (our
-server) and **changes no tables**:
+`DocEntry` is the waybill number. `Weight` is a whole number (`int`) in kilograms; a decimal is refused by
+the scale itself (`400`, "could not be converted to System.Int32"). The API changes **no tables**: it
+signs the data and forwards it to `SAP:API:URL:Output` (`Integration.SAP.SapAPI.SendOutput`):
 
 ```http
-POST /api/scale/weight
+POST /api/weight
 Authorization: Basic base64(SAP:API:Auth:User + ":" + SAP:API:Auth:Pass)
 Content-Type: application/json
 
-{ "DocEntry": "276170", "Weight": 16020, "Signature": "<Base64(SHA-256(ASCII(DocEntry + Weight + SAP:API:Secret)))>" }
+{ "DocEntry": "1026231035", "Weight": 15870, "Signature": "<Base64(SHA-256(ASCII(DocEntry + Weight + SAP:API:Secret)))>" }
 ```
 
 For example, with `DocEntry` 276170, `Weight` 16020 and secret `S`, the signature is
 `Base64(SHA-256("27617016020S"))`.
 
-What our server does with it:
+What our server checks, in order. Every refusal has a Georgian message:
 
 | Check | When it fails we answer |
 |---|---|
 | `SCALE_CALLBACK_SECRET` is set | `404` |
-| Basic auth equals `SCALE_CALLBACK_USER:SCALE_CALLBACK_PASSWORD` | `401 { "error": "Unauthorized" }` |
+| Basic auth equals `SCALE_CALLBACK_USER:SCALE_CALLBACK_PASSWORD` | `401` |
 | `DocEntry` and a numeric `Weight` are present | `400` |
-| The signature matches | `401 { "error": "Bad signature" }` |
-| A shipment has this waybill number | `404 { "error": "No shipment with waybill number …" }` |
+| The signature matches | `401` |
+| `Weight` is above 0 | `400` |
+| A shipment has this waybill number | `404` |
+| It has one goods line | `409` |
+| It isn't weighed yet | `409` (only an admin changes a weighed waybill's weight, from the site) |
+| The waybill is active or completed, and RS.ge accepts the correction | `400` or `502`, with the reason |
 
-When every check passes, we store `scale.weight` (kg) and `scale.weighedAt` on the shipment, add
-`სასწორმა დააბრუნა რეალური წონა: 16020 კგ (სავარაუდო 16 ტ)` to its history, and answer
-`200 { "ok": true }`. If the truck is weighed again, the new weight replaces the old one, and the
-history names both.
+When every check passes, the waybill is **corrected on RS.ge** to the weight in tonnes (15870 → 15.87 t),
+exactly as the აწონვა button does, and the shipment counts as weighed (`weightMode: "real"`). The scale's
+reading is also kept (`scale.weight` in kg and `scale.weighedAt`), and the history gets
+`სასწორმა დააბრუნა რეალური წონა: 15870 კგ — ზედნადები დაკორექტირდა 15.87 ტ-ზე`. Nothing goes back to
+the scale's order: it is already weighed there, and a `U` would start a second order. We answer
+`200 { "ok": true, "waybillNumber": "…", "quantity": 15.87 }`.
 
-The scale's API then answers its weighing app:
+The scale's API then answers its caller:
 
-- Our `2xx`: `{ "success": true, "body": { …, "Signature": "…" }, "error": "" }`.
-- Anything else: `success: false`, with our answer's body as `error`. It also writes that to its log.
+- Our `2xx`: `{ "success": true, "body": { "docEntry", "weight", "signature" }, "error": "" }`.
+- Anything else: `success: false`, with our reply's body, as text, in `error`, for example
+  `"{\"error\":\"ზედნადები №999999 ვერ მოიძებნა\"}"`. It also writes it to its log. (The scale treats an
+  error with an empty body as success, which is why each of our refusals carries a message.)
 
-**Nothing on RS.ge changes.** The waybill keeps the estimated quantity. The real weight is shown next to
-it on the shipment page and in the Excel export (column რეალური წონა (ტ)).
-
-## 4. Our `POST /api/weight`: a real weight that corrects the waybill
-
-`/api/scale/weight` above only records the weight next to the estimate. `POST /api/weight` is for the
-scale API, or another service later, to report a real weight that **corrects the waybill**, like
-the აწონვა button on the shipment page: RS.ge gets the new quantity, the scale's order gets `"U"` while it hasn't
-been weighed there, and the shipment counts as weighed. It needs no auth (open to anyone) and takes `{ "waybillNumber" | "waybillId", "weight" }` (kg, converted to tonnes). The field names are
-provisional. The README (*Update the real weight*) has the curl example and the replies. Code:
-`receiveRealWeight` in `server/logic.ts`.
+Tested on 2026-12-02 against the local scale (`docker/scale-api`) and RS.ge's test account: a Swagger
+call corrected waybill №1026231035 from 12 to 15.87 t; calling it again was refused as already weighed.
 
 ## Other endpoints of the scale API (not used by us)
 
@@ -336,7 +340,7 @@ provisional. The README (*Update the real weight*) has the curl example and the 
 | | |
 |---|---|
 | `server/scale.ts` | The client: token, `SAP_StartWeighingProcess`, logging |
-| `server/logic.ts` (section "Scale") | `scaleOrder` (the field mapping), `sendToScale` (I/U/D, which scale, the outcome), `receiveWeight` (the callback); `refs.save`/`remove` for scales |
+| `server/logic.ts` (section "Scale") | `scaleOrder` (the field mapping), `sendToScale` (I/U/D, which scale, the outcome), `receiveRealWeight` (the callback); `refs.save`/`remove` for scales |
 | `server/config.ts` | `SCALE_CALLBACK_*` and `SCALE_TRUCK_CODE` |
 | `src/pages/ReferenceData.tsx` | The სასწორი tab and the route's scale dropdown |
 | `src/types.ts` | `Scale` (a scale record) and `ScaleState` (the `scale` field on a shipment) |

@@ -11,7 +11,7 @@
  *                                          the driver's waybill SMS, the completion SMS) is printed in the
  *                                          server console instead of texted (testing)
  *   SCALE_CALLBACK_USER, …_PASSWORD,       what the scale signs the real weight with when it posts it to
- *   SCALE_CALLBACK_SECRET                  /api/scale/weight (its SAP:API:Auth:User/Pass and SAP:API:Secret)
+ *   SCALE_CALLBACK_SECRET                  /api/weight (its SAP:API:Auth:User/Pass and SAP:API:Secret)
  *   SCALE_TRUCK_CODE                       optional: the scale's transport code for our trucks (T00002)
  *
  * The server refuses to start unless every one is set and both services accept them (server/index.ts);
