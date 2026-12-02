@@ -88,16 +88,21 @@ RS.ge waybill to it and marks the shipment **აწონილია**. To do i
    |---|---|
    | `docEntry` | The waybill number (shown on the shipment page). The waybill must be active or completed and not weighed yet. |
    | `weight` | The real weight in **kg**, a whole number (15870 → 15.87 t). A decimal is refused by the scale. |
-   | `signature` | Leave it out: the scale signs the data itself. |
+   | `signature` | Leave it out: it isn't checked. |
 
 5. *Execute*. The scale forwards it to our `POST /api/weight` and shows our answer:
    - `"success": true`: RS.ge's waybill now has 15.87 t, and the shipment's history says so.
    - `"success": false`: `error` says why, e.g. `ზედნადები №… ვერ მოიძებნა` (no such waybill) or
      `… უკვე აწონილია` (weighed already: only an admin can change it, from the shipment page).
 
-For this to work, our `.env` must have `SCALE_CALLBACK_USER`, `SCALE_CALLBACK_PASSWORD` and
-`SCALE_CALLBACK_SECRET` equal to the scale's `SAP:API:Auth:User`, `SAP:API:Auth:Pass` and `SAP:API:Secret`
-(in `Service/Integration.dll.config`). The local scale posts to `http://host.docker.internal:8787/api/weight`;
+Our endpoint needs no login, so the same thing works without the scale:
+
+```bash
+curl -X POST http://localhost:8787/api/weight -H "Content-Type: application/json" \
+  -d '{"DocEntry": "1026231035", "Weight": 15870}'
+```
+
+The local scale posts to `http://host.docker.internal:8787/api/weight`;
 set `SCALE_OUTPUT_URL` before `docker compose up` to send it elsewhere. Details:
 [docs/scale-api.md](docs/scale-api.md#3-the-real-weight-sap_finishweighingprocess-then-our-post-apiweight).
 

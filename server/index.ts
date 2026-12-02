@@ -21,7 +21,7 @@ import type { User } from '../src/types.ts'
 import { randomBytes } from 'node:crypto'
 import { brotliCompressSync, constants as zlib, gzipSync } from 'node:zlib'
 import { auth, checkServices, scheduledJobs, clearProducts, clearTrucks, HttpError, logs, pushPlates, readRsList, receiveRealWeight, REF_COLLECTIONS, refs, rsTinName, rsWaybills, shipments, viewFor, type RefCollection } from './logic.ts'
-import { AUTO_CLOSE_MS, SCALE_CALLBACK_SECRET, SMS_TO_CONSOLE } from './config.ts'
+import { AUTO_CLOSE_MS, SMS_TO_CONSOLE } from './config.ts'
 import { rsCache } from './rscache.ts'
 import { purgeExpired, store } from './store.ts'
 
@@ -52,9 +52,9 @@ const routes: [method: string, path: RegExp, handler: Handler, isPublic?: boolea
     },
     true,
   ],
-  // The scale posts a weighed truck's real weight here (its SAP:API:URL:Output), signed; the waybill is
+  // The scale posts a weighed truck's real weight here (its SAP:API:URL:Output), open to anyone; the waybill is
   // corrected to it on RS.ge: see receiveRealWeight.
-  ['POST', /^\/api\/weight$/, ({ req, body }) => receiveRealWeight(req.headers.authorization, body), true],
+  ['POST', /^\/api\/weight$/, ({ body }) => receiveRealWeight(body), true],
   // Login: an SMS code to a known number, then the number and the code start a session.
   ['POST', /^\/api\/login\/code$/, ({ body }) => auth.sendCode(body?.phone), true],
   ['POST', /^\/api\/login$/, ({ body }) => auth.login(body?.phone, body?.code), true],
@@ -315,7 +315,6 @@ server.listen(PORT, HOST, () => {
         ? `[api] active waybills are completed ${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')} after transport starts`
         : '[api] active waybills are completed as soon as transport starts',
   )
-  if (!SCALE_CALLBACK_SECRET) console.warn('[api] SCALE_CALLBACK_* not set: the scale cannot report real weights to /api/weight')
   if (SMS_TO_CONSOLE) console.warn('[api] LOGIN_CODES=console: every SMS (login codes, waybill SMS to drivers) is printed here, not texted — for testing only')
   shipments.resumeAll()
 })

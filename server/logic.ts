@@ -30,7 +30,7 @@ import type {
   WaybillType,
   WeightMode,
 } from '../src/types.ts'
-import { createHash, randomBytes, randomInt, timingSafeEqual } from 'node:crypto'
+import { createHash, randomBytes, randomInt } from 'node:crypto'
 import { IntegrationError, log } from './integrations.ts'
 import { rsCache } from './rscache.ts'
 import { rsDate, rsge, storedCreds, type XmlGood } from './rsge.ts'
@@ -39,9 +39,6 @@ import {
   configProblems,
   SMS_TO_CONSOLE,
   RS_SU,
-  SCALE_CALLBACK_PASSWORD,
-  SCALE_CALLBACK_SECRET,
-  SCALE_CALLBACK_USER,
   SCALE_TRUCK_CODE,
   SMS_API_KEY,
   SMS_SENDER,
@@ -1746,13 +1743,6 @@ async function sendToScale(id: string, action: ScaleAction): Promise<void> {
   }
 }
 
-/** Equal strings, compared in constant time. */
-function sameText(a: string, b: string) {
-  const x = Buffer.from(a)
-  const y = Buffer.from(b)
-  return x.length === y.length && timingSafeEqual(x, y)
-}
-
 /** Who the scale's real weight acts as: an admin, so it may correct any carrier's waybill. */
 const WEIGHT_API_USER: User = { id: 'weight-api', firstName: 'სასწორი', lastName: '', phone: '', email: '', role: 'admin' }
 
@@ -1764,11 +1754,12 @@ function byWaybillNumber(number: string): Shipment | undefined {
 
 /**
  * The real weight from the scale (POST /api/weight). The scale's operator calls the scale API's
- * SAP_FinishWeighingProcess with { DocEntry, Weight }; the scale API signs it and posts it to its
- * SAP:API:URL:Output (this endpoint) as Integration.SAP.SapAPI.SendOutput does:
+ * SAP_FinishWeighingProcess with { DocEntry, Weight }; the scale API posts it to its SAP:API:URL:Output
+ * (this endpoint) as Integration.SAP.SapAPI.SendOutput does:
  *
- *   Authorization: Basic base64(SAP:API:Auth:User + ":" + SAP:API:Auth:Pass)
- *   { "DocEntry": "<waybill number>", "Weight": <int, kg>, "Signature": Base64(SHA-256(ASCII(DocEntry + Weight + SAP:API:Secret))) }
+ *   { "DocEntry": "<waybill number>", "Weight": <int, kg>, "Signature": "…" }
+ *
+ * Open to anyone: no login, and the Basic auth and Signature the scale adds are not checked.
  *
  * The waybill is corrected on RS.ge to that weight (in tonnes), as with the აწონვა button, and the
  * shipment counts as weighed. Nothing is sent back to the scale's order.
@@ -1776,14 +1767,12 @@ function byWaybillNumber(number: string): Shipment | undefined {
  * The scale API counts any 2xx as success and puts any other reply's body, verbatim, into the `error`
  * its caller sees (an empty body would read as success), so every refusal carries a message, in Georgian.
  */
-export async function receiveRealWeight(authorization: string | undefined, body: unknown) {
-  if (!SCALE_CALLBACK_SECRET) throw new HttpError(404, 'Not found')
+export async function receiveRealWeight(body: unknown) {
   const started = Date.now()
   const b = (body ?? {}) as Record<string, unknown>
   const docEntry = str(b.DocEntry ?? b.docEntry)
   const raw = b.Weight ?? b.weight
-  const signature = str(b.Signature ?? b.signature)
-  const request = { DocEntry: docEntry, Weight: raw, Signature: signature ? '••••••' : '' }
+  const request = { DocEntry: docEntry, Weight: raw }
   const endpoint = 'POST /api/weight'
   let shipmentId: string | undefined
   const done = (ok: boolean, response: Record<string, unknown>) => log({ service: 'Scale', direction: 'in', endpoint, request, response, ok, durationMs: Date.now() - started, shipmentId })
@@ -1791,13 +1780,8 @@ export async function receiveRealWeight(authorization: string | undefined, body:
     done(false, { http: status, error: message })
     throw new HttpError(status, message)
   }
-  const basic = `Basic ${Buffer.from(`${SCALE_CALLBACK_USER}:${SCALE_CALLBACK_PASSWORD}`).toString('base64')}`
-  if (!sameText(authorization ?? '', basic)) refuse(401, 'არასწორი მომხმარებელი ან პაროლი (SAP:API:Auth:User/Pass)')
   const weight = typeof raw === 'number' ? raw : Number(str(raw))
   if (!docEntry || str(raw) === '' || !Number.isFinite(weight)) refuse(400, 'DocEntry და Weight აუცილებელია')
-  // Signed as .NET writes it: DocEntry, the weight as a plain integer, the secret.
-  const expected = createHash('sha256').update(`${docEntry}${String(raw)}${SCALE_CALLBACK_SECRET}`).digest('base64')
-  if (!sameText(signature, expected)) refuse(401, 'არასწორი ხელმოწერა (SAP:API:Secret)')
   if (!(weight > 0)) refuse(400, 'Weight 0-ზე მეტი უნდა იყოს (კილოგრამებში)')
   const found = byWaybillNumber(docEntry)
   // With RS.ge's copy filled in: once a waybill is on RS.ge its goods are read from there, not stored.

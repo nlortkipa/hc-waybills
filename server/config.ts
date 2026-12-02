@@ -10,8 +10,6 @@
  *   LOGIN_CODES                            optional "sms" (default) or "console": every SMS (login codes,
  *                                          the driver's waybill SMS, the completion SMS) is printed in the
  *                                          server console instead of texted (testing)
- *   SCALE_CALLBACK_USER, …_PASSWORD,       what the scale signs the real weight with when it posts it to
- *   SCALE_CALLBACK_SECRET                  /api/weight (its SAP:API:Auth:User/Pass and SAP:API:Secret)
  *   SCALE_TRUCK_CODE                       optional: the scale's transport code for our trucks (T00002)
  *
  * The server refuses to start unless every one is set and both services accept them (server/index.ts);
@@ -38,9 +36,6 @@ const LOGIN_CODES = env('LOGIN_CODES').toLowerCase() || 'sms'
 export const SMS_TO_CONSOLE = LOGIN_CODES === 'console'
 
 /** Basic-auth user and password and the signing secret the scale posts real weights with ('' = not accepted). */
-export const SCALE_CALLBACK_USER = env('SCALE_CALLBACK_USER')
-export const SCALE_CALLBACK_PASSWORD = process.env.SCALE_CALLBACK_PASSWORD ?? ''
-export const SCALE_CALLBACK_SECRET = process.env.SCALE_CALLBACK_SECRET ?? ''
 /** The scale's transport code for a truck outside its logistics fleet (its SAP:StaticData:CarCode). */
 export const SCALE_TRUCK_CODE = env('SCALE_TRUCK_CODE') || 'T00002'
 
@@ -61,7 +56,5 @@ export function configProblems(): string[] {
   }
   if (SMS_SENDER && !SENDER_RE.test(SMS_SENDER)) out.push('SMSOFFICE_SENDER: at most 11 Latin letters, digits, "-" or "."')
   if (AUTO_CLOSE && !autoClose) out.push('WAYBILL_AUTO_CLOSE must look like H:MM (e.g. 8:30), or be empty')
-  const callback = [SCALE_CALLBACK_USER, SCALE_CALLBACK_PASSWORD, SCALE_CALLBACK_SECRET].filter(Boolean).length
-  if (callback && callback < 3) out.push('SCALE_CALLBACK_USER, SCALE_CALLBACK_PASSWORD and SCALE_CALLBACK_SECRET are set together, or none of them')
   return out
 }

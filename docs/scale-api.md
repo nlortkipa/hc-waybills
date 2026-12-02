@@ -27,7 +27,7 @@ sequenceDiagram
     API-->>App: { success, body, error }
     Op->>DB: Truck weighed (WeighingProcessFacts, status changes)
     Op->>API: POST /WeighingProcess/SAP_FinishWeighingProcess { DocEntry, Weight }
-    API->>App: POST /api/weight { DocEntry, Weight, Signature } (Basic auth)
+    API->>App: POST /api/weight { DocEntry, Weight, Signature } (not checked)
     App->>RS: Correct the waybill to the real weight
     App-->>API: 200 { ok: true, … }
 ```
@@ -78,13 +78,10 @@ unique) and API address (e.g. `http://kc00001:5000`), then pick it on each route
 can't be deleted. A scale without an address (the ones made from routes' old typed scale IDs when the
 database was upgraded to v31) fails the send with a message saying so, until its address is filled in.
 
-**Our `.env`** (the callback only):
+**Our `.env`**:
 
 | Variable | Value |
 |---|---|
-| `SCALE_CALLBACK_USER` | Must equal the scale's `SAP:API:Auth:User` |
-| `SCALE_CALLBACK_PASSWORD` | Must equal the scale's `SAP:API:Auth:Pass` |
-| `SCALE_CALLBACK_SECRET` | Must equal the scale's `SAP:API:Secret`. Empty means `/api/weight` answers 404. |
 | `SCALE_TRUCK_CODE` | Optional. The scale's transport code for our trucks. Default `T00002`, the scale's `SAP:StaticData:CarCode`. |
 
 **On the scale (`Integration.dll.config`)**, point the output at our server:
@@ -284,7 +281,7 @@ has been weighed:
 
 `DocEntry` is the waybill number. `Weight` is a whole number (`int`) in kilograms; a decimal is refused by
 the scale itself (`400`, "could not be converted to System.Int32"). The API changes **no tables**: it
-signs the data and forwards it to `SAP:API:URL:Output` (`Integration.SAP.SapAPI.SendOutput`):
+forwards the data to `SAP:API:URL:Output` (`Integration.SAP.SapAPI.SendOutput`):
 
 ```http
 POST /api/weight
@@ -294,17 +291,19 @@ Content-Type: application/json
 { "DocEntry": "1026231035", "Weight": 15870, "Signature": "<Base64(SHA-256(ASCII(DocEntry + Weight + SAP:API:Secret)))>" }
 ```
 
-For example, with `DocEntry` 276170, `Weight` 16020 and secret `S`, the signature is
-`Base64(SHA-256("27617016020S"))`.
+**We don't check the `Authorization` header or the `Signature`**: the endpoint takes a weight from
+anyone (a decision of 2026-12-03), so it can also be called directly, e.g.
+
+```bash
+curl -X POST http://localhost:8787/api/weight -H "Content-Type: application/json" \
+  -d '{"DocEntry": "1026231035", "Weight": 15870}'
+```
 
 What our server checks, in order. Every refusal has a Georgian message:
 
 | Check | When it fails we answer |
 |---|---|
-| `SCALE_CALLBACK_SECRET` is set | `404` |
-| Basic auth equals `SCALE_CALLBACK_USER:SCALE_CALLBACK_PASSWORD` | `401` |
 | `DocEntry` and a numeric `Weight` are present | `400` |
-| The signature matches | `401` |
 | `Weight` is above 0 | `400` |
 | A shipment has this waybill number | `404` |
 | It has one goods line | `409` |
@@ -341,7 +340,7 @@ call corrected waybill №1026231035 from 12 to 15.87 t; calling it again was re
 |---|---|
 | `server/scale.ts` | The client: token, `SAP_StartWeighingProcess`, logging |
 | `server/logic.ts` (section "Scale") | `scaleOrder` (the field mapping), `sendToScale` (I/U/D, which scale, the outcome), `receiveRealWeight` (the callback); `refs.save`/`remove` for scales |
-| `server/config.ts` | `SCALE_CALLBACK_*` and `SCALE_TRUCK_CODE` |
+| `server/config.ts` | `SCALE_TRUCK_CODE` |
 | `src/pages/ReferenceData.tsx` | The სასწორი tab and the route's scale dropdown |
 | `src/types.ts` | `Scale` (a scale record) and `ScaleState` (the `scale` field on a shipment) |
 | `src/pages/ShipmentDetail.tsx` | The "სასწორზე გაგზავნა" step and the real weight |
