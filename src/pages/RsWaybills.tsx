@@ -1,4 +1,4 @@
-import { Ban, CheckCheck, ChevronRight, Download, ExternalLink, FileText, Loader2, Play, Printer, ReceiptText, Search, ThumbsDown, ThumbsUp } from 'lucide-react'
+import { Ban, CheckCheck, ChevronLeft, ChevronRight, Download, ExternalLink, FileText, Loader2, Play, Printer, ReceiptText, Search, ThumbsDown, ThumbsUp } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { rsWaybills, type RsWaybillAction, type RsWaybillDetail } from '../api'
@@ -25,10 +25,20 @@ const STATUSES: { value: StatusFilter; label: string }[] = [
   { value: 'off', label: 'გაუქმებული' },
 ]
 
-/** Rows shown at first, and added by "show more". */
+/** Rows per page. */
 const PAGE = 100
 /** One request reads this much of the period: three of RS.ge's 72-hour calls, which the server makes at once. */
 const CHUNK_MS = 3 * (72 * 3600_000 - 60_000)
+
+/** Page numbers to show (0-based): first, last and two around the current one; -1 is a gap. */
+function pageList(cur: number, pages: number) {
+  const out: number[] = []
+  for (let n = 0; n < pages; n++) {
+    if (n === 0 || n === pages - 1 || Math.abs(n - cur) <= 2) out.push(n)
+    else if (out.at(-1) !== -1) out.push(-1)
+  }
+  return out
+}
 
 const statusOf = (n: number) => RS_STATUS[n] ?? { label: String(n), tone: 'gray' as const }
 
@@ -50,7 +60,7 @@ export function RsWaybills() {
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
   const [open, setOpen] = useState<number | null>(null)
-  const [limit, setLimit] = useState(PAGE)
+  const [pageNo, setPageNo] = useState(0)
   const connected = !!d.rs.sellerTin
 
   // Read newest first, a chunk at a time, each shown as soon as it arrives: RS.ge answers 72 hours per
@@ -86,7 +96,7 @@ export function RsWaybills() {
   const key = `${side}|${from}|${to}|${status}|${q}`
   if (key !== filterKey) {
     setFilterKey(key)
-    setLimit(PAGE)
+    setPageNo(0)
   }
 
   const shown = useMemo(() => {
@@ -97,7 +107,13 @@ export function RsWaybills() {
       return [r.number, r.buyerName, r.buyerTin, r.sellerName, r.sellerTin, r.carNumber, r.driverName, r.driverTin, r.startAddress, r.endAddress, r.comment].some((v) => v?.toLowerCase().includes(needle))
     })
   }, [rows, status, q])
-  const page = shown.slice(0, limit)
+  const pages = Math.max(1, Math.ceil(shown.length / PAGE))
+  const cur = Math.min(pageNo, pages - 1)
+  const page = shown.slice(cur * PAGE, (cur + 1) * PAGE)
+  const goTo = (n: number) => {
+    setPageNo(n)
+    window.scrollTo({ top: 0 })
+  }
   const total = shown.reduce((a, r) => a + (r.status >= 0 ? r.fullAmount : 0), 0)
   const party = (r: RsListWaybill) => (side === 'issued' ? { name: r.buyerName, tin: r.buyerTin } : { name: r.sellerName, tin: r.sellerTin })
 
@@ -261,11 +277,21 @@ export function RsWaybills() {
                   </li>
                 ))}
               </ul>
-              {shown.length > limit && (
-                <div className="hairline-t flex justify-center p-3">
-                  <Button variant="ghost" size="sm" onClick={() => setLimit((n) => n + PAGE)}>
-                    მეტის ჩვენება ({shown.length - limit})
-                  </Button>
+              {pages > 1 && (
+                <div className="hairline-t flex flex-wrap items-center justify-center gap-1 p-3">
+                  <Button variant="ghost" size="sm" aria-label="წინა გვერდი" icon={<ChevronLeft className="size-4" />} disabled={cur === 0} onClick={() => goTo(cur - 1)} />
+                  {pageList(cur, pages).map((n, k) =>
+                    n < 0 ? (
+                      <span key={`gap${k}`} className="px-1 text-sm text-slate-400">
+                        …
+                      </span>
+                    ) : (
+                      <Button key={n} variant={n === cur ? 'secondary' : 'ghost'} size="sm" aria-current={n === cur ? 'page' : undefined} onClick={() => goTo(n)} className="min-w-9 tabular-nums">
+                        {n + 1}
+                      </Button>
+                    ),
+                  )}
+                  <Button variant="ghost" size="sm" aria-label="შემდეგი გვერდი" icon={<ChevronRight className="size-4" />} disabled={cur === pages - 1} onClick={() => goTo(cur + 1)} />
                 </div>
               )}
             </>
