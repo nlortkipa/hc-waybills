@@ -1,5 +1,5 @@
 import { Ban, CheckCheck, ChevronRight, Download, ExternalLink, FileText, Loader2, Play, Printer, ReceiptText, Search, ThumbsDown, ThumbsUp } from 'lucide-react'
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { rsWaybills, type RsWaybillAction, type RsWaybillDetail } from '../api'
 import { useDb } from '../api/store'
@@ -27,6 +27,8 @@ const STATUSES: { value: StatusFilter; label: string }[] = [
 
 /** Rows shown at first, and added by "show more". */
 const PAGE = 100
+/** One request reads this much of the period: three of RS.ge's 72-hour calls, which the server makes at once. */
+const CHUNK_MS = 3 * (72 * 3600_000 - 60_000)
 
 const statusOf = (n: number) => RS_STATUS[n] ?? { label: String(n), tone: 'gray' as const }
 
@@ -51,18 +53,28 @@ export function RsWaybills() {
   const [limit, setLimit] = useState(PAGE)
   const connected = !!d.rs.sellerTin
 
+  // Read newest first, a chunk at a time, each shown as soon as it arrives: RS.ge answers 72 hours per
+  // call, so a whole period takes many calls. A newer load (filter, refresh) stops the older one.
+  const run = useRef(0)
   const load = useCallback(async () => {
+    const me = ++run.current
     setLoading(true)
     setError('')
+    setRows(null)
+    const start = new Date(`${from}T00:00:00+04:00`).getTime()
+    const end = new Date(`${to}T23:59:59.999+04:00`).getTime()
+    const got = new Map<number, RsListWaybill>()
     try {
-      const start = new Date(`${from}T00:00:00+04:00`)
-      const end = new Date(`${to}T23:59:59.999+04:00`)
-      setRows(await rsWaybills.list(side, start.toISOString(), end.toISOString()))
+      for (let e = end; e > start; e -= CHUNK_MS) {
+        const part = await rsWaybills.list(side, new Date(Math.max(start, e - CHUNK_MS)).toISOString(), new Date(e).toISOString())
+        if (run.current !== me) return
+        for (const r of part) got.set(r.id, r)
+        setRows([...got.values()].sort((a, b) => (b.createdAt ?? '').localeCompare(a.createdAt ?? '') || b.id - a.id))
+      }
     } catch (e) {
-      setError((e as Error).message)
-      setRows(null)
+      if (run.current === me) setError((e as Error).message)
     } finally {
-      setLoading(false)
+      if (run.current === me) setLoading(false)
     }
   }, [side, from, to])
 
@@ -117,7 +129,7 @@ export function RsWaybills() {
         title="RS.ge ზედნადებები"
         actions={
           <>
-            <Button variant="secondary" size="sm" icon={<Download className="size-3.5" />} onClick={() => void exportXlsx()} disabled={!shown.length}>
+            <Button variant="secondary" size="sm" icon={<Download className="size-3.5" />} onClick={() => void exportXlsx()} disabled={!shown.length || loading}>
               Excel
             </Button>
             <RefreshButton busy={loading} onClick={() => void load()} disabled={!connected} />
@@ -136,10 +148,7 @@ export function RsWaybills() {
                 <Select
                   aria-label="გაცემული ან მიღებული"
                   value={side}
-                  onChange={(e) => {
-                    setSide(e.target.value as Side)
-                    setRows(null)
-                  }}
+                  onChange={(e) => setSide(e.target.value as Side)}
                   className="sm:w-32"
                 >
                   <option value="issued">გაცემული</option>
@@ -162,13 +171,17 @@ export function RsWaybills() {
             {rows && (
               <p className="text-xs text-slate-500">
                 {shown.length} ზედნადები{shown.length !== rows.length && ` (სულ ${rows.length})`} · {formatMoney(total)} ₾
+                {loading && (
+                  <span className="ml-2 inline-flex items-center gap-1 text-slate-400">
+                    <Loader2 className="size-3 animate-spin" /> ძველი იკითხება…
+                  </span>
+                )}
               </p>
             )}
           </div>
 
-          {error ? (
-            <p className="px-5 pb-5 text-sm text-rose-600">{error}</p>
-          ) : !rows ? (
+          {error && <p className="px-5 pb-5 text-sm text-rose-600">{error}</p>}
+          {error && !rows?.length ? null : !rows || (loading && !shown.length) ? (
             <p className="flex items-center gap-2 px-5 pb-6 text-sm text-slate-500">
               <Loader2 className="size-4 animate-spin" /> RS.ge-დან იკითხება…
             </p>
