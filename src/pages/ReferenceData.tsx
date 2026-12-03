@@ -441,8 +441,16 @@ function DeleteMessage({ col, id, name }: { col: RefCollection; id: string; name
   )
 }
 
-/** Minutes as H:MM. */
-const hmm = (m: number) => `${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')}`
+/** Minutes as days, hours and minutes, e.g. "1 დღე 2 სთ 30 წთ" (parts that are 0 are left out). */
+const dhm = (m: number) =>
+  [
+    [Math.floor(m / 1440), 'დღე'],
+    [Math.floor((m % 1440) / 60), 'სთ'],
+    [m % 60, 'წთ'],
+  ]
+    .filter(([n]) => n)
+    .map(([n, u]) => `${n} ${u}`)
+    .join(' ')
 
 /** When active waybills are completed on their own, and the button that changes it. */
 function AutoCloseLine() {
@@ -457,7 +465,7 @@ function AutoCloseLine() {
           <span>
             ზედნადების ავტომატური დასრულება:{' '}
             <span className="font-medium text-slate-900">
-              {m == null ? 'გამორთულია' : m === 0 ? 'გააქტიურებისთანავე' : `ტრანსპორტირების დაწყებიდან ${hmm(m)} სთ-ში`}
+              {m == null ? 'გამორთულია' : m === 0 ? 'გააქტიურებისთანავე' : `ტრანსპორტირების დაწყებიდან ${dhm(m)}-ში`}
             </span>
           </span>
         </p>
@@ -473,18 +481,19 @@ function AutoCloseLine() {
 function AutoCloseModal({ minutes, onClose }: { minutes: number | null; onClose: () => void }) {
   const toast = useToast()
   const [on, setOn] = useState<'on' | 'off'>(minutes == null ? 'off' : 'on')
-  const [text, setText] = useState(minutes == null ? '8:00' : hmm(minutes))
+  const start = minutes ?? 8 * 60
+  const [days, setDays] = useState(String(Math.floor(start / 1440)))
+  const [hours, setHours] = useState(String(Math.floor((start % 1440) / 60)))
+  const [mins, setMins] = useState(String(start % 60))
+  // 0–30 days; a longer time saved earlier stays selectable.
+  const range = (n: number) => Array.from({ length: n }, (_, i) => i)
+  const dayOpts = range(Math.max(31, Math.floor(start / 1440) + 1))
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const submit = async (e?: FormEvent) => {
     e?.preventDefault()
     let value: number | null = null
-    if (on === 'on') {
-      const t = text.trim()
-      const x = /^(\d{1,4})(?::([0-5]\d))?$/.exec(t)
-      if (!x) return setError('ჩაწერე საათები და წუთები, მაგ. 8:30')
-      value = Number(x[1]) * 60 + Number(x[2] ?? 0)
-    }
+    if (on === 'on') value = Number(days) * 1440 + Number(hours) * 60 + Number(mins)
     setError('')
     setBusy(true)
     try {
@@ -523,8 +532,30 @@ function AutoCloseModal({ minutes, onClose }: { minutes: number | null; onClose:
           ]}
         />
         {on === 'on' ? (
-          <Field label="ტრანსპორტირების დაწყებიდან (საათი:წუთი)" error={error} hint="0:00 — გააქტიურებისა და მძღოლისთვის SMS-ის გაგზავნისთანავე">
-            <Input value={text} onChange={(e) => setText(e.target.value)} inputMode="numeric" placeholder="8:00" className="font-mono" invalid={!!error} autoFocus />
+          <Field label="ტრანსპორტირების დაწყებიდან" error={error} hint="0 დღე 0 სთ 0 წთ — გააქტიურებისა და მძღოლისთვის SMS-ის გაგზავნისთანავე">
+            <div className="grid grid-cols-3 gap-2">
+              <Select value={days} onChange={(e) => setDays(e.target.value)} aria-label="დღე" sheetTitle="დღე">
+                {dayOpts.map((n) => (
+                  <option key={n} value={String(n)}>
+                    {n} დღე
+                  </option>
+                ))}
+              </Select>
+              <Select value={hours} onChange={(e) => setHours(e.target.value)} aria-label="საათი" sheetTitle="საათი">
+                {range(24).map((h) => (
+                  <option key={h} value={String(h)}>
+                    {h} სთ
+                  </option>
+                ))}
+              </Select>
+              <Select value={mins} onChange={(e) => setMins(e.target.value)} aria-label="წუთი" sheetTitle="წუთი">
+                {range(60).map((m) => (
+                  <option key={m} value={String(m)}>
+                    {m} წთ
+                  </option>
+                ))}
+              </Select>
+            </div>
           </Field>
         ) : (
           <>
