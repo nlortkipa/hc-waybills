@@ -115,16 +115,16 @@ export function Reports() {
 
       <div className="grid grid-cols-1 gap-3 min-[370px]:grid-cols-2 lg:grid-cols-4 lg:gap-4">
         <Stat label="რეისები" value={rows.length} sub={`${uploaded.length} ატვირთული`} icon={<Truck className="size-5" />} />
-        <Stat label="დეკლარირებული" value={formatTonnes(declaredT)} sub={loading ? `RS.ge-დან იკითხება ${loading} ზედნადები…` : 'ატვირთული ზედნადებებით'} icon={<FileText className="size-5" />} accent="bg-emerald-500" />
+        <Stat label="წონა" value={formatTonnes(declaredT)} sub={loading ? `RS.ge-დან იკითხება ${loading} ზედნადები…` : 'ატვირთული ზედნადებებით'} icon={<FileText className="size-5" />} accent="bg-emerald-500" />
         <Stat label="SMS" value={smsSent} sub="გაეგზავნა მძღოლს" icon={<MessageSquare className="size-5" />} accent="bg-teal-500" />
         <Stat label="შეცდომით" value={failed} sub="RS.ge ან SMS" icon={<AlertTriangle className="size-5" />} accent={failed ? 'bg-rose-500' : 'bg-slate-400'} />
       </div>
 
       <div className="mt-6 grid grid-cols-1 items-start gap-6 xl:grid-cols-[minmax(0,1fr)_400px]">
         <Card className="p-5">
-          <h2 className="text-sm font-semibold text-slate-900">დეკლარირებული ტონაჟი დღეების მიხედვით</h2>
+          <h2 className="text-sm font-semibold text-slate-900">წონა დღეების მიხედვით</h2>
           <p className="text-xs text-slate-500">ტონა, რეისის შექმნის თარიღით</p>
-          <div className="mt-5 flex h-48 items-end gap-[2px]" role="img" aria-label="დეკლარირებული ტონაჟი დღეების მიხედვით">
+          <div className="mt-5 flex h-48 items-end gap-[2px]" role="img" aria-label="წონა დღეების მიხედვით">
             {days.map((x) => (
               <div key={x.key} className="group relative flex h-full min-w-0 flex-1 flex-col justify-end">
                 <div

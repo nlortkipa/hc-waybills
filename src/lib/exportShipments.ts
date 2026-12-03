@@ -8,7 +8,7 @@ import { downloadXlsx } from './xlsx'
 /** Shipments as an Excel sheet: the same columns from the list and the reports. */
 export function exportShipments(filename: string, rows: Shipment[], L: Lookup) {
   return downloadXlsx(filename, [
-    ['ზედნადები', 'შექმნის დრო', 'კარიერი', 'მარშრუტი', 'მძღოლი', 'მანქანის ნომერი', 'ტვირთი', 'დეკლარირებული (ტ)', 'რეალური წონა (ტ)', 'SMS', 'სტატუსი'],
+    ['ზედნადები', 'შექმნის დრო', 'კარიერი', 'მარშრუტი', 'მძღოლი', 'მანქანის ნომერი', 'ტვირთი', 'წონა (ტ)', 'რეალური წონა (ტ)', 'SMS', 'სტატუსი'],
     ...rows.map((s) => {
       const x = L.describe(s)
       return [

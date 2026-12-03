@@ -26,7 +26,7 @@ export function ShipmentList({ rows, showCarrier }: { rows: Shipment[]; showCarr
               <th className="px-5 py-3">ზედნადები</th>
               <th className="px-3 py-3">მარშრუტი</th>
               <th className="px-3 py-3">მძღოლი / მანქანა</th>
-              <th className="px-3 py-3 text-right">დეკლარირებული</th>
+              <th className="px-3 py-3 text-right">წონა</th>
               <th className="px-3 py-3">სტატუსი</th>
               <th className="w-8" />
             </tr>
@@ -87,7 +87,7 @@ export function ShipmentList({ rows, showCarrier }: { rows: Shipment[]; showCarr
                     </div>
                     <div className="shrink-0 text-right">
                       <p className="text-[15px] font-semibold text-slate-900 tabular-nums">{qty(s)}</p>
-                      <p className="hidden text-[11px] text-slate-400 sm:block">დეკლარირებული</p>
+                      <p className="hidden text-[11px] text-slate-400 sm:block">წონა</p>
                     </div>
                   </div>
 
