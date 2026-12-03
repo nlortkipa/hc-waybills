@@ -4,6 +4,7 @@ import { Link } from 'react-router-dom'
 import { userCarriers, visibleShipments } from '../api'
 import { ShipmentList } from '../components/ShipmentList'
 import { DateRange } from '../components/DateRange'
+import { usePaging } from '../components/Pager'
 import { Button, Card, EmptyState, Input, LinkButton, PageHeader, Select, shipmentState } from '../components/ui'
 import { useToast } from '../components/toast'
 import { exportShipments } from '../lib/exportShipments'
@@ -51,6 +52,8 @@ export function Shipments() {
       return [s.waybillNumber, x.carrier, x.route, x.driver, x.plate, shipmentState(s).label, weighed(s) ? WEIGHED_LABEL : '', x.item].some((v) => v?.toLowerCase().includes(needle))
     })
   }, [all, q, f, carrier, from, to, L])
+
+  const { page, pager } = usePaging(rows, `${q}|${f}|${carrier}|${from}|${to}`)
 
   const canCreate = user.role !== 'report'
   const toast = useToast()
@@ -112,7 +115,10 @@ export function Shipments() {
           <p className="text-xs text-slate-500">{rows.length} რეისი</p>
         </div>
         {rows.length ? (
-          <ShipmentList rows={rows} showCarrier={multi} />
+          <>
+            <ShipmentList rows={page} showCarrier={multi} />
+            {pager}
+          </>
         ) : (
           <EmptyState icon={<Truck className="size-6" />} title="რეისები ვერ მოიძებნა" text="სცადე სხვა პერიოდი, ძებნა ან ფილტრი." />
         )}

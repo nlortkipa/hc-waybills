@@ -1,10 +1,11 @@
-import { Ban, CheckCheck, ChevronLeft, ChevronRight, Download, ExternalLink, FileText, Loader2, Play, Printer, ReceiptText, Search, ThumbsDown, ThumbsUp } from 'lucide-react'
+import { Ban, CheckCheck, ChevronRight, Download, ExternalLink, FileText, Loader2, Play, Printer, ReceiptText, Search, ThumbsDown, ThumbsUp } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { rsWaybills, type RsWaybillAction, type RsWaybillDetail } from '../api'
 import { useDb } from '../api/store'
 import { Badge, Button, Card, ConfirmModal, DeleteButton, EmptyState, Input, Modal, PageHeader, RefreshButton, Select } from '../components/ui'
 import { DateRange } from '../components/DateRange'
+import { usePaging } from '../components/Pager'
 import { useToast } from '../components/toast'
 import { RS_STATUS, waybillTypeLabel } from '../lib/rs'
 import { formatDateTime, formatNumber, shiftMonths, tbilisiDay, tbilisiStamp, formatMoney, productName } from '../lib/util'
@@ -25,29 +26,8 @@ const STATUSES: { value: StatusFilter; label: string }[] = [
   { value: 'off', label: 'გაუქმებული' },
 ]
 
-/** Rows per page to choose from; the first is the default, as on rs.ge. */
-const PAGE_SIZES = [10, 20, 50, 100]
-const SIZE_KEY = 'rsWaybills.pageSize'
-function savedSize() {
-  try {
-    const n = Number(localStorage.getItem(SIZE_KEY))
-    return PAGE_SIZES.includes(n) ? n : PAGE_SIZES[0]
-  } catch {
-    return PAGE_SIZES[0]
-  }
-}
 /** One request reads this much of the period: three of RS.ge's 72-hour calls, which the server makes at once. */
 const CHUNK_MS = 3 * (72 * 3600_000 - 60_000)
-
-/** Page numbers to show (0-based): first, last and two around the current one; -1 is a gap. */
-function pageList(cur: number, pages: number) {
-  const out: number[] = []
-  for (let n = 0; n < pages; n++) {
-    if (n === 0 || n === pages - 1 || Math.abs(n - cur) <= 2) out.push(n)
-    else if (out.at(-1) !== -1) out.push(-1)
-  }
-  return out
-}
 
 const statusOf = (n: number) => RS_STATUS[n] ?? { label: String(n), tone: 'gray' as const }
 
@@ -69,17 +49,6 @@ export function RsWaybills() {
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
   const [open, setOpen] = useState<number | null>(null)
-  const [pageNo, setPageNo] = useState(0)
-  const [size, setSize] = useState(savedSize)
-  const changeSize = (n: number) => {
-    setSize(n)
-    setPageNo(0)
-    try {
-      localStorage.setItem(SIZE_KEY, String(n))
-    } catch {
-      /* not remembered */
-    }
-  }
   const connected = !!d.rs.sellerTin
 
   // Read newest first, a chunk at a time, each shown as soon as it arrives: RS.ge answers 72 hours per
@@ -110,14 +79,6 @@ export function RsWaybills() {
   useEffect(() => {
     if (connected) void load()
   }, [load, connected])
-  // A new filter starts from the top.
-  const [filterKey, setFilterKey] = useState('')
-  const key = `${side}|${from}|${to}|${status}|${q}`
-  if (key !== filterKey) {
-    setFilterKey(key)
-    setPageNo(0)
-  }
-
   const shown = useMemo(() => {
     const needle = q.trim().toLowerCase()
     return (rows ?? []).filter((r) => {
@@ -126,10 +87,7 @@ export function RsWaybills() {
       return [r.number, r.buyerName, r.buyerTin, r.sellerName, r.sellerTin, r.carNumber, r.driverName, r.driverTin, r.startAddress, r.endAddress, r.comment].some((v) => v?.toLowerCase().includes(needle))
     })
   }, [rows, status, q])
-  const pages = Math.max(1, Math.ceil(shown.length / size))
-  const cur = Math.min(pageNo, pages - 1)
-  const page = shown.slice(cur * size, (cur + 1) * size)
-  const goTo = setPageNo
+  const { page, pager } = usePaging(shown, `${side}|${from}|${to}|${status}|${q}`)
   const total = shown.reduce((a, r) => a + (r.status >= 0 ? r.fullAmount : 0), 0)
   const party = (r: RsListWaybill) => (side === 'issued' ? { name: r.buyerName, tin: r.buyerTin } : { name: r.sellerName, tin: r.sellerTin })
 
@@ -293,37 +251,7 @@ export function RsWaybills() {
                   </li>
                 ))}
               </ul>
-              <div className="hairline-t flex flex-wrap items-center justify-between gap-2 p-3">
-                <div className="flex items-center gap-2 text-xs text-slate-500">
-                  <Select aria-label="ჩანაწერი გვერდზე" value={size} onChange={(e) => changeSize(Number(e.target.value))} className="w-20">
-                    {PAGE_SIZES.map((n) => (
-                      <option key={n} value={n}>
-                        {n}
-                      </option>
-                    ))}
-                  </Select>
-                  <span className="tabular-nums">
-                    {shown.length} ჩანაწერი / {pages} გვერდი
-                  </span>
-                </div>
-                {pages > 1 && (
-                  <div className="flex flex-wrap items-center justify-center gap-1">
-                    <Button variant="ghost" size="sm" aria-label="წინა გვერდი" icon={<ChevronLeft className="size-4" />} disabled={cur === 0} onClick={() => goTo(cur - 1)} />
-                    {pageList(cur, pages).map((n, k) =>
-                      n < 0 ? (
-                        <span key={`gap${k}`} className="px-1 text-sm text-slate-400">
-                          …
-                        </span>
-                      ) : (
-                        <Button key={n} variant={n === cur ? 'secondary' : 'ghost'} size="sm" aria-current={n === cur ? 'page' : undefined} onClick={() => goTo(n)} className="min-w-9 tabular-nums">
-                          {n + 1}
-                        </Button>
-                      ),
-                    )}
-                    <Button variant="ghost" size="sm" aria-label="შემდეგი გვერდი" icon={<ChevronRight className="size-4" />} disabled={cur === pages - 1} onClick={() => goTo(cur + 1)} />
-                  </div>
-                )}
-              </div>
+              {pager}
             </>
           )}
         </Card>
