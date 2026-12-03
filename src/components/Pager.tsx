@@ -49,9 +49,14 @@ export function usePaging<T>(rows: T[], resetKey: string) {
       /* not remembered */
     }
   }
+  const goTo = (n: number) => {
+    setPageNo(n)
+    // On a phone the pager is far below the top of the list: start the new page from the top.
+    if (window.matchMedia('(max-width: 1023px)').matches) window.scrollTo({ top: 0, behavior: 'smooth' })
+  }
   return {
     page: rows.slice(cur * size, (cur + 1) * size),
-    pager: <Pager count={rows.length} size={size} pages={pages} cur={cur} onSize={changeSize} onPage={setPageNo} />,
+    pager: <Pager count={rows.length} size={size} pages={pages} cur={cur} onSize={changeSize} onPage={goTo} />,
   }
 }
 
