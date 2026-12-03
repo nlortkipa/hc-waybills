@@ -83,7 +83,8 @@ export const formatMoney = (n: number) => {
   return (n < 0 ? '-' : '') + int.replace(/\B(?=(\d{3})+(?!\d))/g, '\u00a0') + ',' + dec
 }
 
-export const formatTonnes = (t: number) => `${formatNumber(t, 2)} ტ`
+/** Tonnes as RS.ge holds them: up to 3 decimals (0.067 → "0,067 ტ", 12 → "12 ტ"). */
+export const formatTonnes = (t: number) => `${formatNumber(t, 3)} ტ`
 
 export function cx(...parts: (string | false | null | undefined)[]): string {
   return parts.filter(Boolean).join(' ')
