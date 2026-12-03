@@ -17,7 +17,6 @@ One Vercel project holds everything. The web app and the API run as one Docker c
    | `SMSOFFICE_API_KEY` | the smsoffice.ge key |
    | `SMSOFFICE_SENDER` | the sender name |
    | `CRON_SECRET` | any random string of 16+ characters |
-   | `WAYBILL_AUTO_CLOSE` | optional, e.g. `8:00` |
 
 4. Click **Deploy**. This first deployment fails to start because it has no database yet. Step 2 fixes that.
 

@@ -20,8 +20,8 @@ import { extname, join, normalize, sep } from 'node:path'
 import type { User } from '../src/types.ts'
 import { randomBytes } from 'node:crypto'
 import { brotliCompressSync, constants as zlib, gzipSync } from 'node:zlib'
-import { auth, checkServices, scheduledJobs, clearProducts, clearTrucks, HttpError, logs, pushPlates, readRsList, receiveRealWeight, REF_COLLECTIONS, refs, rsTinName, rsWaybills, shipments, viewFor, type RefCollection } from './logic.ts'
-import { AUTO_CLOSE_MS, SMS_TO_CONSOLE } from './config.ts'
+import { auth, checkServices, scheduledJobs, clearProducts, clearTrucks, HttpError, logs, pushPlates, readRsList, receiveRealWeight, REF_COLLECTIONS, refs, rsTinName, rsWaybills, setAutoClose, shipments, viewFor, type RefCollection } from './logic.ts'
+import { SMS_TO_CONSOLE } from './config.ts'
 import { rsCache } from './rscache.ts'
 import { purgeExpired, store } from './store.ts'
 
@@ -86,6 +86,8 @@ const routes: [method: string, path: RegExp, handler: Handler, isPublic?: boolea
   ['POST', /^\/api\/trucks\/sync$/, ({ body, user }) => readRsList('plates', body, user)],
   // Puts stored trucks' plates that RS.ge's car-number list lacks onto it.
   ['POST', /^\/api\/trucks\/push$/, ({ user }) => pushPlates(user)],
+  // Admins: how long after transport starts an active waybill is completed on its own ({ minutes }, null = never).
+  ['PUT', /^\/api\/settings\/auto-close$/, ({ body, user }) => setAutoClose(body, user)],
   ['GET', /^\/api\/rs\/name\/(\d+)$/, ({ params, user }) => rsTinName(params[0], user)],
   ['POST', /^\/api\/shipments$/, async ({ body, user }) => ({ id: await shipments.create(body ?? {}, user) })],
   // Edits a shipment: on RS.ge a draft is overwritten and an active waybill corrected.
@@ -307,14 +309,6 @@ if (problems.length) {
 
 server.listen(PORT, HOST, () => {
   console.log(`[api] listening on http://${HOST}:${PORT}`)
-  const m = AUTO_CLOSE_MS === null ? null : AUTO_CLOSE_MS / 60_000
-  console.log(
-    m === null
-      ? '[api] waybills are not completed automatically (WAYBILL_AUTO_CLOSE)'
-      : m
-        ? `[api] active waybills are completed ${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')} after transport starts`
-        : '[api] active waybills are completed as soon as transport starts',
-  )
   if (SMS_TO_CONSOLE) console.warn('[api] LOGIN_CODES=console: every SMS (login codes, waybill SMS to drivers) is printed here, not texted — for testing only')
   shipments.resumeAll()
 })

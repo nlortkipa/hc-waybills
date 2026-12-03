@@ -367,6 +367,11 @@ export interface RsRefItem {
 export interface RsSettings {
   /** Service user (სერვისის მომხმარებელი, RS_SERVICE_USER in .env). Admins only; never stored. */
   su: string
+  /**
+   * Set by an admin: an active waybill is completed (დასრულებული) this many minutes after transport
+   * starts. 0 = as soon as it is activated and the driver texted; missing or null = never (admins complete it).
+   */
+  autoCloseMinutes?: number | null
 
   /* From RS.ge — the seller: the taxpayer that owns the service user. */
   sellerUnId: number | null

@@ -70,7 +70,7 @@ export function ShipmentDetail() {
   const driver = L.driver(s.driverId)
   const truck = L.truck(s.truckId)
   const canAct = user.role !== 'report'
-  // Completing, cancelling and deleting a waybill by hand is for admins (WAYBILL_AUTO_CLOSE completes it on time).
+  // Completing, cancelling and deleting a waybill by hand is for admins (automatic completion, set in ცნობარები, completes it on time).
   const admin = user.role === 'admin'
   const live = !s.waybillState
   const isDraft = s.status === 'saved' && live && !!s.rsWaybillId

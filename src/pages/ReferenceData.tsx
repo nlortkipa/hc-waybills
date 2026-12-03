@@ -1,7 +1,7 @@
-import { AlertTriangle, Building2, CircleCheck, Loader2, Package, Pencil, Plus, Route, Scale, Search, Trash2, Truck, UserRound, Users } from 'lucide-react'
+import { AlertTriangle, Building2, Clock, CircleCheck, Loader2, Package, Pencil, Plus, Route, Scale, Search, Trash2, Truck, UserRound, Users } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { products, refs, rsSettings, trucks, type RefCollection } from '../api'
-import { Badge, Button, Card, ConfirmModal, DeleteButton, EmptyState, Field, FilterChips, FormSection, Input, Modal, PageHeader, RefreshButton, Select, TextArea } from '../components/ui'
+import { Badge, Button, Card, ConfirmModal, DeleteButton, EmptyState, Field, FilterChips, FormSection, Input, Modal, PageHeader, RefreshButton, Segmented, Select, TextArea } from '../components/ui'
 import { useToast } from '../components/toast'
 import { active, cx, fmtPhone, phoneKey } from '../lib/util'
 import { useDb } from '../api/store'
@@ -328,6 +328,8 @@ export function ReferenceData() {
         }
       />
 
+      <AutoCloseLine />
+
       <FilterChips
         className="-mx-4 mb-4 px-4 sm:mx-0 sm:px-0"
         value={tabKey}
@@ -436,6 +438,102 @@ function DeleteMessage({ col, id, name }: { col: RefCollection; id: string; name
         <p className="mt-2 rounded-lg bg-amber-50 p-2 text-amber-800">ეს შენი ანგარიშია — წაშლის შემდეგ სისტემიდან გამოხვალ.</p>
       )}
     </>
+  )
+}
+
+/** Minutes as H:MM. */
+const hmm = (m: number) => `${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')}`
+
+/** When active waybills are completed on their own, and the button that changes it. */
+function AutoCloseLine() {
+  const d = useDb()
+  const [open, setOpen] = useState(false)
+  const m = d.rs.autoCloseMinutes
+  return (
+    <>
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-[10px] bg-surface px-4 py-3 text-sm ring-1 ring-slate-200">
+        <p className="flex items-center gap-2 text-slate-700">
+          <Clock className="size-4 shrink-0 text-slate-400" />
+          <span>
+            ზედნადების ავტომატური დასრულება:{' '}
+            <span className="font-medium text-slate-900">
+              {m == null ? 'გამორთულია' : m === 0 ? 'გააქტიურებისთანავე' : `ტრანსპორტირების დაწყებიდან ${hmm(m)} სთ-ში`}
+            </span>
+          </span>
+        </p>
+        <Button size="sm" variant="secondary" onClick={() => setOpen(true)}>
+          შეცვლა
+        </Button>
+      </div>
+      {open && <AutoCloseModal minutes={m ?? null} onClose={() => setOpen(false)} />}
+    </>
+  )
+}
+
+function AutoCloseModal({ minutes, onClose }: { minutes: number | null; onClose: () => void }) {
+  const toast = useToast()
+  const [on, setOn] = useState<'on' | 'off'>(minutes == null ? 'off' : 'on')
+  const [text, setText] = useState(minutes == null ? '8:00' : hmm(minutes))
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  const submit = async (e?: FormEvent) => {
+    e?.preventDefault()
+    let value: number | null = null
+    if (on === 'on') {
+      const t = text.trim()
+      const x = /^(\d{1,4})(?::([0-5]\d))?$/.exec(t)
+      if (!x) return setError('ჩაწერე საათები და წუთები, მაგ. 8:30')
+      value = Number(x[1]) * 60 + Number(x[2] ?? 0)
+    }
+    setError('')
+    setBusy(true)
+    try {
+      await rsSettings.setAutoClose(value)
+      toast('success', 'ცვლილებები შენახულია')
+      onClose()
+    } catch (err) {
+      setError((err as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <Modal
+      open
+      onClose={onClose}
+      title="ავტომატური დასრულება"
+      footer={
+        <>
+          <Button variant="secondary" onClick={onClose}>
+            გაუქმება
+          </Button>
+          <Button onClick={() => void submit()} loading={busy}>
+            შენახვა
+          </Button>
+        </>
+      }
+    >
+      <form onSubmit={(e) => void submit(e)} className="space-y-4">
+        <Segmented
+          value={on}
+          onChange={setOn}
+          options={[
+            { value: 'on', label: 'ჩართული' },
+            { value: 'off', label: 'გამორთული' },
+          ]}
+        />
+        {on === 'on' ? (
+          <Field label="ტრანსპორტირების დაწყებიდან (საათი:წუთი)" error={error} hint="0:00 — გააქტიურებისა და მძღოლისთვის SMS-ის გაგზავნისთანავე">
+            <Input value={text} onChange={(e) => setText(e.target.value)} inputMode="numeric" placeholder="8:00" className="font-mono" invalid={!!error} autoFocus />
+          </Field>
+        ) : (
+          <>
+            <p className="text-sm text-slate-600">აქტიურ ზედნადებებს მხოლოდ ადმინისტრატორი დაასრულებს.</p>
+            {error && <p className="text-sm text-rose-600">{error}</p>}
+          </>
+        )}
+      </form>
+    </Modal>
   )
 }
 

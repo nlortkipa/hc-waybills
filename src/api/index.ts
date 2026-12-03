@@ -154,6 +154,10 @@ export const rsSettings = {
   nameOf(tin: string) {
     return api<{ tin: string; name: string }>('GET', `/api/rs/name/${tin}`)
   },
+  /** Admins: an active waybill is completed this many minutes after transport starts (0 = at once, null = never). */
+  setAutoClose(minutes: number | null) {
+    return call('PUT', '/api/settings/auto-close', { minutes })
+  },
 }
 
 /* ---------------------------- Shipments ---------------------------- */

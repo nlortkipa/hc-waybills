@@ -35,7 +35,6 @@ import { IntegrationError, log } from './integrations.ts'
 import { rsCache } from './rscache.ts'
 import { rsDate, rsge, storedCreds, type XmlGood } from './rsge.ts'
 import {
-  AUTO_CLOSE_MS,
   configProblems,
   SMS_TO_CONSOLE,
   RS_SU,
@@ -1058,8 +1057,8 @@ export const shipments = {
     } finally {
       release(id)
     }
-    // Activated, the driver texted: with WAYBILL_AUTO_CLOSE=0:00 it is completed now, not at the next check.
-    if (AUTO_CLOSE_MS === 0) void autoClose()
+    // Activated, the driver texted: set to complete at once (0:00), it is completed now, not at the next check.
+    if (autoCloseMs() === 0) void autoClose()
   },
 
   /**
@@ -1387,10 +1386,9 @@ export const shipments = {
   /** On server start: finish pipelines interrupted by a restart, and start completing waybills on time. */
   resumeAll() {
     void resumePipelines()
-    if (AUTO_CLOSE_MS !== null) {
-      void autoClose()
-      setInterval(() => void autoClose(), AUTO_CLOSE_CHECK_MS).unref()
-    }
+    // Always checking: an admin may turn automatic completion on at any time (autoClose does nothing while it is off).
+    void autoClose()
+    setInterval(() => void autoClose(), AUTO_CLOSE_CHECK_MS).unref()
   },
 }
 
@@ -1429,7 +1427,26 @@ export async function scheduledJobs() {
 
 /* ------------------------- Automatic completion ------------------------- */
 
-/** How often active waybills are checked for being due (WAYBILL_AUTO_CLOSE). */
+/** How long after transport starts an active waybill is completed on its own (ms), as an admin set it: 0 = at once, null = never. */
+function autoCloseMs(): number | null {
+  const m = db.get().rs.autoCloseMinutes
+  return m == null ? null : m * 60_000
+}
+
+/** The longest delay an admin can set: 9999:59. */
+const AUTO_CLOSE_MAX_MINUTES = 9999 * 60 + 59
+
+/** Admins set how long after transport starts an active waybill is completed on its own (minutes; null = never). */
+export function setAutoClose(body: { minutes?: unknown } | undefined, user: User) {
+  requireAdmin(user)
+  const m = body?.minutes ?? null
+  if (m !== null && !(typeof m === 'number' && Number.isInteger(m) && m >= 0 && m <= AUTO_CLOSE_MAX_MINUTES)) fail('დრო უნდა იყოს 0:00-დან 9999:59-მდე')
+  db.set('rs', { ...db.get().rs, autoCloseMinutes: m as number | null })
+  // Waybills already due are completed now, not at the next check.
+  void autoClose()
+}
+
+/** How often active waybills are checked for being due. */
 const AUTO_CLOSE_CHECK_MS = 60_000
 /** A completion RS.ge refused is not tried again sooner than this. */
 const AUTO_CLOSE_RETRY_MS = 30 * 60_000
@@ -1442,18 +1459,22 @@ let autoCloseAgain = false
 const transportStart = (s: Shipment) => Date.parse(s.rsRemote?.beginAt ?? s.waybill?.beginAt ?? s.rs.at ?? '')
 
 /**
- * Completes on RS.ge every active waybill whose transport started WAYBILL_AUTO_CLOSE ago or more. Each
+ * Completes on RS.ge every active waybill whose transport started autoCloseMs() ago or more. Each
  * is read from RS.ge first: one completed or cancelled on the rs.ge portal meanwhile is left alone.
  */
 async function autoClose(): Promise<void> {
-  if (AUTO_CLOSE_MS === null || !storedCreds()) return
+  if (autoCloseMs() === null || !storedCreds()) return
   if (autoClosing) {
     autoCloseAgain = true
     return
   }
   autoClosing = true
   autoCloseAgain = false
-  const after = AUTO_CLOSE_MS
+  const after = autoCloseMs()
+  if (after === null) {
+    autoClosing = false
+    return
+  }
   try {
     const now = Date.now()
     const due = db
@@ -1609,9 +1630,9 @@ async function smsStep(id: string) {
     return
   }
   if (s.sms.status === 'ok') return
-  // WAYBILL_AUTO_CLOSE=0:00 and transport has started: completed first, so the driver gets one SMS
+  // Set to complete at once (0:00) and transport has started: completed first, so the driver gets one SMS
   // saying so. If that fails, the usual SMS goes and autoClose completes it later (with its own SMS).
-  if (AUTO_CLOSE_MS === 0) {
+  if (autoCloseMs() === 0) {
     const a = get(id)
     if (!a.waybillState && a.rsWaybillId && transportStart(a) <= Date.now()) await shipments.finish(id, 'close', undefined, undefined, true).catch(() => {})
   }
