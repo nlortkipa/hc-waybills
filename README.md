@@ -28,6 +28,12 @@ cp .env.example .env      # fill in RS_SERVICE_USER / RS_SERVICE_PASSWORD
 For testing without SMS, put `LOGIN_CODES=console` in `.env`: login codes and the drivers' SMS are then
 printed in the backend console. The first user is the admin, phone **575780323**.
 
+RS.ge test account (for `RS_SERVICE_USER` / `RS_SERVICE_PASSWORD`):
+
+| Username | Password |
+|---|---|
+| `YVELAM GAMOIYENET:12345678910` | `123456` |
+
 ### Backend
 
 ```bash
