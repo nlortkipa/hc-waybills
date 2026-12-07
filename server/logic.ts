@@ -1128,7 +1128,11 @@ export const shipments = {
     const next: Shipment = { ...s, ...x }
     const payload = buildWaybill(db.get(), next)
     const changes = describeEdit(db.get(), s, x)
-    const modeNote = opts.override ? ' (რეალური წონა შეცვალა ადმინისტრატორმა)' : weightMode === 'real' && !final ? ' (რეალური წონა)' : ''
+    const modeNote = opts.override
+      ? opts.fromScale
+        ? ' (სასწორმა ხელახლა აწონა — რეალური წონა შეიცვალა)'
+        : ' (რეალური წონა შეცვალა ადმინისტრატორმა)'
+      : weightMode === 'real' && !final ? ' (რეალური წონა)' : ''
     if (!onRs) {
       patch(id, () => ({ ...x, rsWaybill: payload }), { level: 'info', message: `რეისი შეიცვალა${changes.length ? ` — ${changes.join('; ')}` : ''}` })
       return
@@ -1192,15 +1196,16 @@ export const shipments = {
   /**
    * Weighing by hand (აწონვა): the waybill is corrected to the real weight the truck carried, one
    * quantity (tonnes) per goods line. Its route, driver and truck stay. After this the weight is final,
-   * except that an admin may weigh it again (override): RS.ge is corrected, the scale gets nothing.
+   * except that an admin, or the scale reporting a new weighing, may weigh it again (override): RS.ge is
+   * corrected, the scale gets nothing.
    */
   async weigh(id: string, body: unknown, user: User, opts: { fromScale?: boolean } = {}) {
     noReport(user)
     const s = get(id, user)
     if (s.status !== 'uploaded' || !s.rsWaybillId) fail('რეალურ წონას მხოლოდ აქტიურ ან დასრულებულ ზედნადებზე შეიყვან')
-    // The scale's weight acts as an admin but never overrides (receiveRealWeight refuses a weighed waybill).
+    // The scale's weight acts as an admin: each new weighing it reports overrides the last one.
     const override = weighed(s)
-    if (override && (user.role !== 'admin' || user.id === WEIGHT_API_USER.id)) fail('ზედნადები უკვე აწონილია — წონას მხოლოდ ადმინისტრატორი შეცვლის')
+    if (override && user.role !== 'admin') fail('ზედნადები უკვე აწონილია — წონას მხოლოდ ადმინისტრატორი შეცვლის')
     const raw = (body as { quantities?: unknown } | null)?.quantities
     if (!Array.isArray(raw) || raw.length !== s.items.length) fail('შეიყვანე წონა ყველა საქონელზე')
     const quantities = (raw as unknown[]).map((q) => Math.round(num(q, NaN) * 1000) / 1000)
@@ -1783,7 +1788,8 @@ function byWaybillNumber(number: string): Shipment | undefined {
  * Open to anyone: no login, and the Basic auth and Signature the scale adds are not checked.
  *
  * The waybill is corrected on RS.ge to that weight (in tonnes), as with the აწონვა button, and the
- * shipment counts as weighed. Nothing is sent back to the scale's order.
+ * shipment counts as weighed. The scale may report a waybill again (weighed again): each report
+ * overrides the weight, as an admin's override does. Nothing is sent back to the scale's order.
  *
  * The scale API counts any 2xx as success and puts any other reply's body, verbatim, into the `error`
  * its caller sees (an empty body would read as success), so every refusal carries a message, in Georgian.
@@ -1810,8 +1816,8 @@ export async function receiveRealWeight(body: unknown) {
   if (!s) refuse(404, `ზედნადები №${docEntry} ვერ მოიძებნა`)
   shipmentId = s!.id
   if (s!.items.length !== 1) refuse(409, `ზედნადებ №${docEntry}-ზე რამდენიმე საქონელია — ერთი წონა ვერ ჩაიწერება`)
-  // Weighed already (by the scale, or corrected with the real weight): its weight is final, as on the edit form.
-  if (weighed(s!)) refuse(409, `ზედნადები №${docEntry} უკვე აწონილია — წონას მხოლოდ ადმინისტრატორი შეცვლის საიტიდან`)
+  // Weighed already (by the scale, or by hand): the scale may weigh it again, like an admin's override.
+  const again = weighed(s!)
   const tonnes = Math.round(weight) / 1000
   try {
     // As the აწონვა button sends it: the same route, driver and truck, the real weight as the quantity.
@@ -1823,7 +1829,7 @@ export async function receiveRealWeight(body: unknown) {
   // When and what the scale weighed, shown on the shipment page next to the corrected waybill.
   patch(s!.id, (y) => ({ scale: { ...(y.scale ?? { status: 'ok' as const }), weight: Math.round(weight), weighedAt: nowIso() } }), {
     level: 'success',
-    message: `სასწორმა დააბრუნა რეალური წონა: ${Math.round(weight)} კგ — ზედნადები დაკორექტირდა ${tonnes} ტ-ზე`,
+    message: `სასწორმა ${again ? 'ხელახლა ' : ''}დააბრუნა რეალური წონა: ${Math.round(weight)} კგ — ზედნადები დაკორექტირდა ${tonnes} ტ-ზე`,
   })
   done(true, { http: 200, ok: true, quantity: tonnes })
   return { ok: true, waybillNumber: docEntry, quantity: tonnes }

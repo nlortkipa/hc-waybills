@@ -54,8 +54,8 @@ own address. Every route picks its scale from a dropdown, and a shipment goes to
    `{ "quantities": [t, …] }`, one per goods line), on an active or completed waybill not yet weighed.
    RS.ge is corrected to it. The scale gets `"U"` with it only while the truck hasn't been weighed
    (no real weight has arrived). After that, the scale is left alone and the history says so (see below
-   for why). From then on the weight is locked: the edit form shows it but can't change it. Only an admin can still
-   override it (**წონის შეცვლა**, the same `POST /api/shipments/:id/weigh`): RS.ge is corrected, and the scale
+   for why). From then on the weight is locked: the edit form shows it but can't change it. Only an admin, or the
+   scale reporting the truck weighed again (section 3), can still override it (**წონის შეცვლა**, the same `POST /api/shipments/:id/weigh`): RS.ge is corrected, and the scale
    gets nothing. The shipment
    records which kind its quantity is (`weightMode`), and `scale.sentMode` says
    which kind of weight the scale last got.
@@ -307,7 +307,6 @@ What our server checks, in order. Every refusal has a Georgian message:
 | `Weight` is above 0 | `400` |
 | A shipment has this waybill number | `404` |
 | It has one goods line | `409` |
-| It isn't weighed yet | `409` (only an admin changes a weighed waybill's weight, from the site) |
 | The waybill is active or completed, and RS.ge accepts the correction | `400` or `502`, with the reason |
 
 When every check passes, the waybill is **corrected on RS.ge** to the weight in tonnes (15870 → 15.87 t),
@@ -325,7 +324,12 @@ The scale's API then answers its caller:
   error with an empty body as success, which is why each of our refusals carries a message.)
 
 Tested on 2026-12-02 against the local scale (`docker/scale-api`) and RS.ge's test account: a Swagger
-call corrected waybill №1026231035 from 12 to 15.87 t; calling it again was refused as already weighed.
+call corrected waybill №1026231035 from 12 to 15.87 t.
+
+**The scale may report the same waybill again** (the truck was weighed again): every report overrides
+the weight, the same way an admin's **წონის შეცვლა** does. RS.ge is corrected to the new weight, the
+scale's reading and time are replaced, and the history says `სასწორმა ხელახლა დააბრუნა რეალური წონა: …`.
+This also holds when the waybill was weighed by hand (აწონვა) first. Nothing goes back to the scale.
 
 ## Other endpoints of the scale API (not used by us)
 

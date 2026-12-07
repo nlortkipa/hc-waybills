@@ -92,14 +92,13 @@ RS.ge waybill to it and marks the shipment **აწონილია**. To do i
 
    | Field | What to put |
    |---|---|
-   | `docEntry` | The waybill number (shown on the shipment page). The waybill must be active or completed and not weighed yet. |
+   | `docEntry` | The waybill number (shown on the shipment page). The waybill must be active or completed. Sending it again (weighed again) overrides the weight. |
    | `weight` | The real weight in **kg**, a whole number (15870 → 15.87 t). A decimal is refused by the scale. |
    | `signature` | Leave it out: it isn't checked. |
 
 5. *Execute*. The scale forwards it to our `POST /api/weight` and shows our answer:
    - `"success": true`: RS.ge's waybill now has 15.87 t, and the shipment's history says so.
-   - `"success": false`: `error` says why, e.g. `ზედნადები №… ვერ მოიძებნა` (no such waybill) or
-     `… უკვე აწონილია` (weighed already: only an admin can change it, from the shipment page).
+   - `"success": false`: `error` says why, e.g. `ზედნადები №… ვერ მოიძებნა` (no such waybill).
 
 Our endpoint needs no login, so the same thing works without the scale:
 

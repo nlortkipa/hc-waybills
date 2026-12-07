@@ -79,7 +79,8 @@ export function ShipmentDetail() {
   const type = s.rsRemote?.type ?? s.rsWaybill?.type ?? s.waybill?.type
   const begin = s.rsRemote?.beginAt ?? s.waybill?.beginAt
   // აწონვა: the real weight, once, on an active or completed waybill not weighed yet (then it is locked).
-  // An admin may still override a weighed one: only RS.ge is corrected, nothing goes to the scale.
+  // An admin (or the scale, reporting the truck weighed again) may still override a weighed one: only
+  // RS.ge is corrected, nothing goes to the scale.
   const reweigh = weighed(s)
   const canWeigh = canAct && onRs && s.waybillState !== 'cancelled' && !s.invoiceId && (!reweigh || admin) && s.items.length > 0
   const canInvoice = canAct && onRs && s.waybillState !== 'cancelled' && type !== 1 && !s.invoiceId
@@ -177,13 +178,17 @@ export function ShipmentDetail() {
       .catch((e: Error) => toast('error', e.message))
       .finally(() => setScaleBusy(false))
   }
+  // The scale reported a weight for an order it had refused or never got from us (it can be weighed
+  // there all the same): the weight is what counts, not the earlier error.
+  const scaleWeighedOnly = !!sc && sc.status !== 'ok' && sc.status !== 'running' && sc.action !== 'D' && sc.weight != null
   if (sc)
     steps.push({
       title: 'სასწორზე გაგზავნა',
       icon: <Scale className="size-4" />,
-      status: sc.status,
-      detail:
-        sc.status === 'ok'
+      status: scaleWeighedOnly ? 'ok' : sc.status,
+      detail: scaleWeighedOnly
+        ? <b>რეალური წონა {weightText(sc.weight!)}</b>
+        : sc.status === 'ok'
           ? sc.action === 'D'
             ? 'შეკვეთა მოიხსნა სასწორიდან (ზედნადები გაუქმდა)'
             : (

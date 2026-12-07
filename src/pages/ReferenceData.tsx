@@ -207,7 +207,7 @@ const TABS: TabDef[] = [
     fields: [
       { key: 'model', label: 'მოდელი', placeholder: 'Volvo FH16' },
       { key: 'plateNumber', label: 'სახელმწიფო ნომერი', placeholder: 'AA-123-BB', validate: vPlate, mono: true },
-      { key: 'trailerNumber', label: 'მისაბმელის ნომერი', placeholder: 'AA-123-BB', validate: vPlate, mono: true },
+      { key: 'trailerNumber', label: 'მისაბმელის ნომერი', placeholder: 'AA-123-BB', validate: vPlate, mono: true, optional: true },
     ],
     title: (r) => r.plateNumber!,
     subtitle: (r) => `${r.model}${r.trailerNumber ? ` · მისაბმელი ${r.trailerNumber}` : ''}`,
