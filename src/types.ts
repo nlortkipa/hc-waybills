@@ -139,9 +139,9 @@ export interface Truck extends SoftDeletable {
 
 /**
  * A product (საქონელი): one entry of the connected taxpayer's RS.ge product list (get_bar_codes /
- * save_bar_code), read from RS.ge. The bar code is its identity on RS.ge (and its id here), so it
- * can't be changed once saved. The unit price and VAT type, which RS.ge's API doesn't carry, are
- * stored here by bar code. Picking a product for a route's goods line fills the line with it.
+ * save_bar_code), read from RS.ge. The bar code is its identity on RS.ge (and its id here). The unit
+ * price is RS.ge's when its list carries one; RS.ge's API has none today, so it is stored here by bar
+ * code. Picking a product for a route's goods line fills the line with it.
  */
 export interface Product extends SoftDeletable {
   /** = barCode. */
@@ -155,6 +155,8 @@ export interface Product extends SoftDeletable {
   unitTxt: string
   /** A_ID: excise code (RsAkciz.id) on RS.ge; 0 or missing = not excise goods. Not edited here: kept as RS.ge has it. */
   aId?: number
+  /** Unit price (per tonne), GEL: RS.ge's if its list has one, else the one stored here; missing = not set. */
+  price?: number
 }
 
 export interface User extends SoftDeletable {

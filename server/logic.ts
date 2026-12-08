@@ -496,9 +496,10 @@ function parseRouteWaybill(x: Record<string, unknown>): RouteWaybill {
 /* ------------------------------ Products ------------------------------ */
 
 /*
- * Products are the connected taxpayer's product list on RS.ge, and nothing is stored here: the list is
- * read from RS.ge (server/rscache.ts); adding, editing and deleting go to RS.ge, and the list is read
- * again right after. A product's id is its bar code.
+ * Products are the connected taxpayer's product list on RS.ge: the list is read from RS.ge
+ * (server/rscache.ts); adding, editing and deleting go to RS.ge, and the list is read again right
+ * after. A product's id is its bar code. RS.ge's list has no price: a product's unit price is stored
+ * here by bar code (store.productPrices), unless RS.ge's list carries one.
  */
 
 /** Product and truck changes run one at a time, so two changes never race on RS.ge's lists. */
@@ -516,6 +517,9 @@ async function saveProduct(input: Product, prev: Product | undefined): Promise<P
   // Every product is in tonnes, whatever unit is sent.
   const { unitId, unitTxt } = tonne(rsView())
   const barCode = str(input.barCode)
+  // Price: optional (empty = not set).
+  const price = str(input.price) === '' ? undefined : Number(String(input.price).replace(',', '.'))
+  if (price !== undefined && !(price >= 0)) fail('ფასი უნდა იყოს 0 ან მეტი')
   const p: Product = {
     id: barCode,
     name: str(input.name),
@@ -524,6 +528,7 @@ async function saveProduct(input: Product, prev: Product | undefined): Promise<P
     unitTxt,
     // The excise code isn't edited here: a product keeps the one RS.ge has.
     aId: prev?.aId ?? 0,
+    ...(price !== undefined && { price: Math.round(price * 10000) / 10000 }),
   }
   if (!p.barCode) fail('შეიყვანე საქონლის კოდი')
   if (!p.name) fail('შეიყვანე საქონლის დასახელება')
@@ -544,6 +549,9 @@ async function saveProduct(input: Product, prev: Product | undefined): Promise<P
     if (!got) fail(`rs.ge-მ კოდი ${p.barCode} ვერ დაამატა. სცადე ამ პროდუქტის დამატება rs.ge-ს საიტზე.`, 502)
     if (got!.name !== p.name || got!.unitId !== p.unitId) fail('RS.ge-მ ცვლილება არ შეინახა — სცადე თავიდან ან შეცვალე RS.ge-ს პორტალზე.', 502)
   }
+  // The price is kept here (RS.ge's API has no place for it), under the product's code.
+  if (p.price != null) db.productPrices.set(p.barCode, p.price)
+  else db.productPrices.remove([p.barCode])
   if (renamed) {
     // Waybills and routes keep their own copy of the goods, so the old code can go.
     const dropped = await rsge.deleteBarCode(prev!.barCode).then(
@@ -552,6 +560,7 @@ async function saveProduct(input: Product, prev: Product | undefined): Promise<P
     )
     await rsCache.loadProducts().catch(() => {})
     if (!dropped) fail(`ახალი კოდი „${p.barCode}“ RS.ge-ზე დაემატა, მაგრამ ძველი „${prev!.barCode}“ ვერ წაიშალა — წაშალე ის სიიდან.`, 502)
+    db.productPrices.remove([prev!.barCode])
   }
   return p
 }
@@ -560,6 +569,7 @@ async function removeProduct(id: string) {
   productCreds()
   const p = rsCache.products().find((x) => x.id === id) ?? fail('ჩანაწერი ვერ მოიძებნა', 404)
   await rsge.deleteBarCode(p.barCode).catch((e: Error) => fail(e.message, 502))
+  db.productPrices.remove([p.barCode])
   await rsCache.loadProducts().catch(() => {})
 }
 
@@ -577,6 +587,7 @@ export function clearProducts(user: User) {
     const left = await rsCache.loadProducts().catch((e: Error) => fail(`წაშლის შემდეგ RS.ge-დან სია ვერ წაიკითხა: ${e.message}`, 502))
     const kept = new Set(left.map((p) => p.barCode.toLowerCase()))
     const gone = list.filter((p) => !kept.has(p.barCode.toLowerCase()))
+    db.productPrices.remove(gone.map((p) => p.barCode))
     return { deleted: gone.length, failed: left.length }
   })
 }

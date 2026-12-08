@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } 
 import { products, refs, rsSettings, trucks, type RefCollection } from '../api'
 import { Badge, Button, Card, ConfirmModal, DeleteButton, EmptyState, Field, FilterChips, FormSection, Input, Modal, PageHeader, RefreshButton, Segmented, Select, TextArea } from '../components/ui'
 import { useToast } from '../components/toast'
-import { active, cx, fmtPhone, phoneKey } from '../lib/util'
+import { active, cx, fmtPhone, formatMoney, phoneKey } from '../lib/util'
 import { useDb } from '../api/store'
 import { roleLabel, useUser } from '../session'
 import { goodsText, routeAddresses, routeLabel } from '../lib/route'
@@ -60,7 +60,8 @@ const vEmail = (v: string) => (/^\S+@\S+\.\S+$/.test(v.trim()) ? null : 'ელ-
 const vPlate = (v: string) => (/^[A-Z]{2}-\d{3}-[A-Z]{2}$/.test(v.trim().toUpperCase()) ? null : 'ფორმატი: AA-123-BB')
 
 const vPrice = (v: string) => (Number(v.replace(',', '.')) >= 0 ? null : 'შეიყვანე 0 ან მეტი')
-/** A product's unit price as RS.ge shows it: 10 → '10,00'. */
+/** A product's unit price: 10 → '10,00 ₾', '—' when not set. */
+const fmtPrice = (v?: string) => (v == null || v === '' ? '—' : `${formatMoney(Number(v))} ₾`)
 
 /** User records carry the operator's carrier ids. */
 const carrierIdsOf = (r: Rec) => (r as unknown as { carrierIds?: string[] }).carrierIds ?? []
@@ -227,13 +228,16 @@ const TABS: TabDef[] = [
       { key: 'barCode', label: 'საქონლის კოდი', placeholder: 'CRS-05', mono: true },
       { key: 'name', label: 'საქონლის დასახელება', placeholder: 'ღორღი 0–5 მმ' },
       // No unit field: every product is in tonnes (the server sets it).
+      // RS.ge's list has no price: it is kept here, and fills a route's goods line picked from the list.
+      { key: 'price', label: 'ფასი ტონაზე', placeholder: '0.00', suffix: '₾', optional: true, validate: vPrice, inputMode: 'decimal' },
     ],
     title: (r) => r.name!,
-    subtitle: (r) => `${r.barCode} · ${r.unitTxt || '—'}`,
+    subtitle: (r) => `${r.barCode} · ${r.unitTxt || '—'} · ${fmtPrice(r.price)}`,
     columns: [
       { label: 'საქონლის კოდი', render: (r) => <span className="font-mono text-[13px]">{r.barCode}</span> },
       { label: 'საქონლის დასახელება', render: (r) => <span className="font-medium text-slate-900">{r.name}</span> },
       { label: 'ზომის ერთეული', render: (r) => r.unitTxt || '—' },
+      { label: 'ფასი ტონაზე', render: (r) => <span className="tabular-nums">{fmtPrice(r.price)}</span> },
     ],
   },
   {

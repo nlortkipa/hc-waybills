@@ -3,8 +3,8 @@
  * file (server/db.ts).
  *
  * Only what RS.ge doesn't have is stored. RS.ge's data (products, car numbers, waybills, the seller)
- * is read from RS.ge on demand and kept in memory (server/rscache.ts). A product's unit price and VAT
- * type are shown on RS.ge's portal but its API doesn't carry them, so they are stored here by bar code.
+ * is read from RS.ge on demand and kept in memory (server/rscache.ts). RS.ge's product list has no
+ * unit price, so a product's price is stored here by bar code (table `prices`).
  *
  * Each record is one row holding its JSON. A copy of the data is kept in memory: reads are instant
  * and the business rules (server/logic.ts) stay synchronous. A change reaches the copy at once and is
@@ -56,6 +56,8 @@ const SESSION_TOUCH_MS = 3600_000
 type RecordCol = 'carriers' | 'routes' | 'scales' | 'drivers' | 'trucks' | 'users'
 export type StoredCol = RecordCol | 'shipments'
 type MetaKey = 'rs' | 'sms'
+/** Unit price of RS.ge's products, by bar code (lower case). */
+type Prices = Map<string, number>
 
 // The container sets HC_REQUIRE_DATABASE_URL: its own disk is thrown away, so a file there would lose the data.
 if (process.env.HC_REQUIRE_DATABASE_URL && !process.env.DATABASE_URL?.trim()) {
@@ -104,6 +106,7 @@ const selectData = (q: Query, table: string, order = `${sql.seq}`) => q.all(`SEL
 
 interface Loaded {
   db: Database
+  prices: Prices
   instance: string
   /** Revision of the database when it was read. */
   rev: number
@@ -123,6 +126,7 @@ async function readAll(): Promise<Loaded | null> {
   const kept = trimLogs(logs)
   const keep = new Set(kept.map((l) => l.id))
   const raw = (k: MetaKey) => meta.get(k) as Record<string, unknown> | undefined
+  const priceRows = await sql.all<{ bar_code: string; price: number }>('SELECT bar_code, price FROM prices')
   const db: Database = {
     version,
     carriers: parseRows(await selectData(sql, 'carriers')),
@@ -143,6 +147,7 @@ async function readAll(): Promise<Loaded | null> {
   }
   return {
     db,
+    prices: new Map(priceRows.map((r) => [r.bar_code, Number(r.price)])),
     instance: (meta.get('instance') as string | undefined) ?? '',
     rev,
     extraLogs: logs.filter((l) => !keep.has(l.id)).map((l) => l.id),
@@ -230,6 +235,7 @@ function readOldJson(): { db: Database; sessions: Record<string, string>; file: 
 }
 
 let mem: Database
+let prices: Prices = new Map()
 let staleAccounts: MetaKey[] = []
 
 /** Takes what was read as the copy in memory. False when its schema is newer than this code knows. */
@@ -237,6 +243,7 @@ function adopt(l: Loaded): boolean {
   const db = migrate(l.db)
   if (!db) return false
   mem = db
+  prices = l.prices
   instance = l.instance
   rev = l.rev
   staleAccounts = l.staleAccounts
@@ -364,6 +371,28 @@ export const store = {
       for (const id of dropped) await q.run('DELETE FROM logs WHERE id = ?', [id])
     })
     mem = { ...mem, logs: kept }
+  },
+
+  /**
+   * Unit price of RS.ge's products, by bar code (any case). RS.ge's product list has no price, so
+   * it is stored here.
+   */
+  productPrices: {
+    get: (barCode: string): number | undefined => prices.get(barCode.toLowerCase()),
+    set(barCode: string, price: number) {
+      const key = barCode.toLowerCase()
+      write((q) => q.run('INSERT INTO prices (bar_code, price) VALUES (?, ?) ON CONFLICT (bar_code) DO UPDATE SET price = excluded.price', [key, price]))
+      prices = new Map(prices).set(key, price)
+    },
+    remove(barCodes: string[]) {
+      const keys = barCodes.map((b) => b.toLowerCase()).filter((k) => prices.has(k))
+      if (!keys.length) return
+      write(async (q) => {
+        for (const k of keys) await q.run('DELETE FROM prices WHERE bar_code = ?', [k])
+      })
+      prices = new Map(prices)
+      for (const k of keys) prices.delete(k)
+    },
   },
 
   /** Removes the accounts older versions stored (now in .env). Called once .env's accounts were checked and work. */

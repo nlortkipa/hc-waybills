@@ -147,6 +147,9 @@ export function RouteGoodsEditor({ d, goods, onChange, errors, onClearError }: {
       name: p.name,
       aId: p.aId ? String(p.aId) : '',
       aTitle: p.aId ? (a ? `${a.code} · ${a.title}` : String(p.aId)) : '',
+      // The product's price, 0 when it has none: never the previous product's (the line total follows it).
+      price: String(p.price ?? 0),
+      amount: '',
     })
   }
 
@@ -206,6 +209,7 @@ export function RouteGoodsEditor({ d, goods, onChange, errors, onClearError }: {
             sub={
               <>
                 <span className="shrink-0 tabular-nums">{x.barCode}</span>
+                {x.price != null && <span className="shrink-0 tabular-nums">· {money(x.price)}</span>}
               </>
             }
           />

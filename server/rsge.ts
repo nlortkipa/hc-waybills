@@ -62,6 +62,8 @@ export interface RsBarCode {
   unitTxt: string
   /** Excise code; 0 = not excise goods. */
   aId: number
+  /** Unit price, if RS.ge's list ever carries one (get_bar_codes has none today: see Product.price). */
+  price?: number
 }
 
 /** A waybill found on RS.ge. status: 0 saved, 1 active, 2 completed, -1 deleted, -2 cancelled. */
@@ -523,7 +525,10 @@ const live = {
     const r = Number(tag(xml, 'get_bar_codesResult'))
     if (r !== 1) throw rsError(await describe(r || -1, c))
     return blocks(xml, 'BAR_CODE')
-      .map((b) => ({ barCode: tag(b, 'CODE'), name: tag(b, 'NAME'), unitId: numOf(tag(b, 'UNIT_ID')), unitTxt: tag(b, 'UNIT_TXT'), aId: numOf(tag(b, 'A_ID')) }))
+      .map((b) => {
+        const price = tag(b, 'PRICE')
+        return { barCode: tag(b, 'CODE'), name: tag(b, 'NAME'), unitId: numOf(tag(b, 'UNIT_ID')), unitTxt: tag(b, 'UNIT_TXT'), aId: numOf(tag(b, 'A_ID')), ...(price !== '' && Number(price) >= 0 && { price: Number(price) }) }
+      })
       .filter((x) => x.barCode)
   },
 

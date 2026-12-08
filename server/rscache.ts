@@ -198,10 +198,11 @@ export const rsCache = {
 
   /* -------------------------------- Products -------------------------------- */
 
-  /** RS.ge's product list as products (id = bar code); [] until it has been read. */
+  /** RS.ge's product list as products (id = bar code), with their price (RS.ge's, else stored here); [] until it has been read. */
   products(): Product[] {
     // RS.ge leaves the unit's name out for its own units: it comes from the units list.
     const units = rsge.account()?.units ?? []
+    const price = (p: RsBarCode) => p.price ?? db.productPrices.get(p.barCode)
     return (products.value ?? []).map((p) => ({
       id: p.barCode,
       name: p.name || p.barCode,
@@ -209,6 +210,7 @@ export const rsCache = {
       unitId: p.unitId,
       unitTxt: p.unitTxt || units.find((u) => u.id === p.unitId)?.name || '',
       aId: p.aId,
+      ...(price(p) != null && { price: price(p) }),
     }))
   },
   productsStatus: () => ({ at: products.at, error: products.error }),
