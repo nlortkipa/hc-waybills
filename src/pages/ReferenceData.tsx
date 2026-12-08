@@ -465,7 +465,7 @@ function AutoCloseLine() {
           <span>
             ზედნადების ავტომატური დასრულება:{' '}
             <span className="font-medium text-slate-900">
-              {m == null ? 'გამორთულია' : m === 0 ? 'გააქტიურებისთანავე' : `ტრანსპორტირების დაწყებიდან ${dhm(m)}-ში`}
+              {m == null ? 'გამორთულია' : m === 0 ? 'გააქტიურებისთანავე' : `ტრანსპორტირების დაწყებიდან ${dhm(m)}-ში ან აწონვისთანავე`}
             </span>
           </span>
         </p>
@@ -532,7 +532,7 @@ function AutoCloseModal({ minutes, onClose }: { minutes: number | null; onClose:
           ]}
         />
         {on === 'on' ? (
-          <Field label="ტრანსპორტირების დაწყებიდან" error={error} hint="0 დღე 0 სთ 0 წთ — გააქტიურებისა და მძღოლისთვის SMS-ის გაგზავნისთანავე">
+          <Field label="ტრანსპორტირების დაწყებიდან" error={error} hint="0 დღე 0 სთ 0 წთ — გააქტიურებისა და მძღოლისთვის SMS-ის გაგზავნისთანავე. აწონილი ზედნადები დასრულდება აწონვისთანავე, ვადის ამოწურვას არ დაელოდება">
             <div className="grid grid-cols-3 gap-2">
               <Select value={days} onChange={(e) => setDays(e.target.value)} aria-label="დღე" sheetTitle="დღე">
                 {dayOpts.map((n) => (

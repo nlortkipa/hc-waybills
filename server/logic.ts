@@ -1211,6 +1211,8 @@ export const shipments = {
     const quantities = (raw as unknown[]).map((q) => Math.round(num(q, NaN) * 1000) / 1000)
     if (quantities.some((q) => !(q > 0))) fail('წონა 0-ზე მეტი უნდა იყოს')
     await shipments.edit(id, { routeId: s.routeId, driverId: s.driverId, truckId: s.truckId, quantities }, user, { real: true, override, fromScale: opts.fromScale })
+    // Weighed: with automatic completion on, the waybill is completed now rather than when its time is up.
+    if (!override) void autoClose()
   },
 
   /**
@@ -1464,8 +1466,10 @@ let autoCloseAgain = false
 const transportStart = (s: Shipment) => Date.parse(s.rsRemote?.beginAt ?? s.waybill?.beginAt ?? s.rs.at ?? '')
 
 /**
- * Completes on RS.ge every active waybill whose transport started autoCloseMs() ago or more. Each
- * is read from RS.ge first: one completed or cancelled on the rs.ge portal meanwhile is left alone.
+ * Completes on RS.ge every active waybill whose transport started autoCloseMs() ago or more, or that
+ * was weighed (by the scale or by hand): weighed, the truck has delivered, so it does not wait for the
+ * timer. Each is read from RS.ge first: one completed or cancelled on the rs.ge portal meanwhile is
+ * left alone.
  */
 async function autoClose(): Promise<void> {
   if (autoCloseMs() === null || !storedCreds()) return
@@ -1485,13 +1489,13 @@ async function autoClose(): Promise<void> {
     const due = db
       .get()
       .shipments.map((s) => withRs(s))
-      .filter((s) => s.status === 'uploaded' && !s.waybillState && s.rsWaybillId && !running.has(s.id) && transportStart(s) + after <= now)
+      .filter((s) => s.status === 'uploaded' && !s.waybillState && s.rsWaybillId && !running.has(s.id) && (weighed(s) || transportStart(s) + after <= now))
       .filter((s) => now - (autoCloseFailed.get(s.id) ?? 0) >= AUTO_CLOSE_RETRY_MS)
     for (const s of due) {
       const w = await rsCache.read(s.rsWaybillId!, s.id).catch(() => null)
       if (!w || w.status !== 1) continue
-      // A planned start RS.ge has moved later: due later.
-      if (Date.parse(w.beginAt ?? '') + after > Date.now()) continue
+      // A planned start RS.ge has moved later: due later (a weighed one is due now).
+      if (!weighed(s) && Date.parse(w.beginAt ?? '') + after > Date.now()) continue
       await shipments.finish(s.id, 'close', undefined).then(
         () => autoCloseFailed.delete(s.id),
         () => autoCloseFailed.set(s.id, Date.now()),
