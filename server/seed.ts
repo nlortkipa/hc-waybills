@@ -18,10 +18,11 @@ export function storedShipment(s: Shipment): Shipment {
   return rest
 }
 
-/** Empty database: only the admin exists (logs in with 575780323); everything else, including other users, is added through the app. */
+/** Empty database: only the two admins exist (log in with 575780323 or 577574401); everything else, including other users, is added through the app. */
 export function createSeed(): StoredDatabase {
   const users = [
-    { id: 'u1', firstName: 'ადმინი', lastName: 'HC', phone: '575 78 03 23', email: 'admin@hc.ge', role: 'admin' as const },
+    { id: 'u1', firstName: 'ნიკოლოზ', lastName: 'ლორთქიფანიძე', phone: '575 78 03 23', email: 'nikusha191208@gmail.com', role: 'admin' as const },
+    { id: 'u2', firstName: 'გაგა', lastName: 'ლორთქიფანიძე', phone: '577 57 44 01', email: 'gaioza83@gmail.com', role: 'admin' as const },
   ]
 
   return {

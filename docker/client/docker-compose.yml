@@ -1,17 +1,41 @@
-# HC Waybill on your own machine, using the MariaDB server you already run.
+# HC Waybill with its own MariaDB. See README.txt.
 #
-#   docker load -i hc-waybill-image.tar.gz     (once per new version)
-#   docker compose up -d                       → http://localhost:8080
-#
-# The settings (database, RS.ge, SMS) are in .env (copy .env.example). See README.md.
+#   docker compose up -d --build               → http://localhost:8080
 services:
+  db:
+    image: mariadb:11.4
+    environment:
+      MARIADB_ROOT_PASSWORD: ${DB_PASSWORD:-hc_waybill}
+      MARIADB_DATABASE: hc_waybill
+      MARIADB_USER: hc_waybill
+      MARIADB_PASSWORD: ${DB_PASSWORD:-hc_waybill}
+    command: ['--character-set-server=utf8mb4', '--collation-server=utf8mb4_bin']
+    volumes:
+      - dbdata:/var/lib/mysql
+    healthcheck:
+      test: ['CMD', 'healthcheck.sh', '--connect', '--innodb_initialized']
+      interval: 3s
+      retries: 40
+    restart: unless-stopped
+
   app:
+    build:
+      context: ./app
+      dockerfile: Dockerfile.vercel
     image: hc-waybill:latest
     env_file: .env
+    environment:
+      DATABASE_URL: mysql://hc_waybill:${DB_PASSWORD:-hc_waybill}@db:3306/hc_waybill
     ports:
       # Change the first number to serve on another port, e.g. '80:80'.
       - '8080:80'
-    # Lets the container reach MariaDB on this machine as "host.docker.internal" (Linux too).
+    # Lets the app reach a scale API running on this same machine as "host.docker.internal".
     extra_hosts:
       - 'host.docker.internal:host-gateway'
+    depends_on:
+      db:
+        condition: service_healthy
     restart: unless-stopped
+
+volumes:
+  dbdata:

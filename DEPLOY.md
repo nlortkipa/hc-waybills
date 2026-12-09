@@ -84,19 +84,14 @@ docker compose exec app node scripts/db-import.ts /tmp/hc.db
 docker compose restart app
 ```
 
-## A client's own machine with MariaDB
+## A client's own machine
 
-The same image runs against a MariaDB (10.5+) the client already has. Nothing else changes: with a
-`mysql://` (or `mariadb://`) `DATABASE_URL` the server uses MariaDB and creates its tables there on first
-start. To build the package to send:
+The package runs the app with its own MariaDB container; the client needs only Docker. To build it:
 
 ```bash
-npm run docker:export            # add -- --arm for an Apple Silicon Mac
+npm run docker:export
 ```
 
-This writes `release/hc-waybill-docker-v<version>.tar.gz`: the image, a `docker-compose.yml`, a settings
-template and a README for the client (from `docker/client/`). The client unpacks it and follows its
-README: create the database and user, fill in `hc-waybill.env`, then `docker load` and `docker compose up -d`.
-
-To bring existing data into their MariaDB, run `npm run db:import` with `DATABASE_URL='mysql://…'` (see
-step 3).
+This writes the folder `release/hc-waybill/`: the source in `app/`, a `docker-compose.yml` that builds it (app +
+MariaDB), a settings template and a short `README.txt` (from `docker/client/`) covering the scale address,
+the scale API's `Integration.dll.config` and how the data is kept or wiped.
