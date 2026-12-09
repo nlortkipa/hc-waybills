@@ -1,0 +1,24 @@
+<!doctype html>
+<!-- Bundled in the APK: shown when the saved server can't be reached. Retries on its own. -->
+<html lang="ka">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HC Waybill</title>
+<link rel="stylesheet" href="shell.css">
+</head>
+<body>
+<main>
+  <h2>სერვერთან კავშირი ვერ დამყარდა</h2>
+  <p id="where"></p>
+  <p>შეამოწმეთ ინტერნეტი. ვცდილობთ თავიდან…</p>
+  <button onclick="hc.open()">თავიდან ცდა</button>
+  <button class="link" onclick="hc.reset()">მისამართის შეცვლა</button>
+</main>
+<script src="shell.js"></script>
+<script>
+  document.getElementById('where').textContent = hc.server()
+  setInterval(async () => { if (await hc.reachable(hc.server())) hc.open() }, 5000)
+</script>
+</body>
+</html>

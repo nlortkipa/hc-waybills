@@ -48,11 +48,10 @@ database, run this once on your computer:
 
 ## 4. Android app
 
-Point the APK at the new address and build it again:
-
-```bash
-VITE_API_URL=https://hc-waybill.vercel.app npm run android:apk
-```
+One APK works with any server: on first start it asks for the server address (e.g.
+`hc-waybill.vercel.app` or `192.168.1.20:8080`) and remembers it; "მისამართის შეცვლა" on the "can't
+connect" screen changes it. Build it with `npm run android:apk` (JDK 21 + Android SDK); every server
+then offers it to Android phones at `/hc-waybill.apk`.
 
 ## Good to know
 

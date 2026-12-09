@@ -26,8 +26,7 @@ function serveApk(): Plugin {
       })
     },
     closeBundle() {
-      // The Android build bundles dist/ into the APK itself, so leave the APK out there.
-      if (process.env.HC_NATIVE_BUILD || !existsSync(APK)) return
+      if (!existsSync(APK)) return
       copyFileSync(APK, join(outDir, APK_NAME))
     },
   }

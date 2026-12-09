@@ -7,6 +7,7 @@ import android.content.ContentValues;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.content.SharedPreferences;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -22,6 +23,7 @@ import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.core.content.ContextCompat;
 import androidx.core.content.FileProvider;
 import com.getcapacitor.BridgeActivity;
+import com.getcapacitor.CapConfig;
 import com.google.android.gms.auth.api.phone.SmsRetriever;
 import com.google.android.gms.common.api.CommonStatusCodes;
 import com.google.android.gms.common.api.Status;
@@ -32,7 +34,12 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * The app is the website in a WebView. window.HCNative gives the page what a WebView lacks:
+ * The app is the website in a WebView, at the server address typed on the first screen (the bundled
+ * android-shell/index.html). The address is kept here; changing it restarts the activity on it. When
+ * the server can't be reached, android-shell/offline.html retries or lets the address be changed.
+ *
+ * window.HCNative gives the page what a WebView lacks:
+ *  - getServer() / getLastServer() / setServer(url) / resetServer(): the server address (shell pages)
  *  - saveFile(name, mime, base64): writes an export to Downloads and opens it ("" = saved, else the error)
  *  - listenForSmsCode(): waits for the login SMS (SMS User Consent: the user taps "Allow" once, no SMS
  *    permission) and hands its 6-digit code to the page as a `hc-otp` window event.
@@ -43,8 +50,17 @@ public class MainActivity extends BridgeActivity {
     private ActivityResultLauncher<Intent> smsConsent;
     private BroadcastReceiver smsReceiver;
 
+    private SharedPreferences prefs() {
+        return getSharedPreferences("hc", MODE_PRIVATE);
+    }
+
     @Override
     public void onCreate(Bundle savedInstanceState) {
+        // A saved address: open that server's website. None: capacitor.config.json's bundled first screen.
+        String server = prefs().getString("server", "");
+        if (!server.isEmpty()) {
+            config = new CapConfig.Builder(this).setServerUrl(server).setAndroidScheme("http").setErrorPath("offline.html").create();
+        }
         super.onCreate(savedInstanceState);
         smsConsent = registerForActivityResult(new ActivityResultContracts.StartActivityForResult(), result -> {
             if (result.getResultCode() != RESULT_OK || result.getData() == null) return;
@@ -140,7 +156,35 @@ public class MainActivity extends BridgeActivity {
         return "";
     }
 
+    private void setServerAndRestart(String server) {
+        SharedPreferences.Editor e = prefs().edit();
+        if (server.isEmpty()) e.remove("server");
+        else e.putString("server", server).putString("lastServer", server);
+        e.commit();
+        runOnUiThread(this::recreate);
+    }
+
     private class Bridge {
+        @JavascriptInterface
+        public String getServer() {
+            return prefs().getString("server", "");
+        }
+
+        @JavascriptInterface
+        public String getLastServer() {
+            return prefs().getString("lastServer", "");
+        }
+
+        @JavascriptInterface
+        public void setServer(String url) {
+            if (url != null && url.matches("(?i)https?://[^\\s]+")) setServerAndRestart(url);
+        }
+
+        @JavascriptInterface
+        public void resetServer() {
+            setServerAndRestart("");
+        }
+
         @JavascriptInterface
         public String saveFile(String name, String mime, String base64) {
             try {

@@ -4,18 +4,19 @@
 //
 //   npm run docker:export
 //
-//   release/hc-waybill/              zip this folder (or send it as it is)
+//   release/hc-waybill/              zip this folder (or send it as it is), without your own .env
 //     docker-compose.yml, .env.example, README.txt   from docker/client/
-//     app/                           the source (git-tracked files, without android/docs/release)
+//     app/                           the source (git-tracked files, without android/docs; with the latest APK)
 import { cpSync, existsSync, mkdirSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { execFileSync } from 'node:child_process'
 
 const root = join(import.meta.dirname, '..')
 const outDir = join(root, 'release', 'hc-waybill')
-const skip = /^(android|docs|release|docker)\//
+const skip = /^(android|android-shell|docs|docker)\/|^release\/(?!hc-waybill\.apk$)/
 
-rmSync(outDir, { recursive: true, force: true })
+// Only app/ is replaced: a .env or anything else put in the folder (e.g. to test it) stays.
+rmSync(join(outDir, 'app'), { recursive: true, force: true })
 mkdirSync(join(outDir, 'app'), { recursive: true })
 
 // Never ship the local .env (it holds real accounts): the client fills in their own from .env.example.

@@ -1,0 +1,42 @@
+<!doctype html>
+<!-- Bundled in the APK: the first screen, until a server address is saved (MainActivity then opens it). -->
+<html lang="ka">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HC Waybill</title>
+<link rel="stylesheet" href="shell.css">
+</head>
+<body>
+<main>
+  <h2>სერვერის მისამართი</h2>
+  <p>შეიყვანეთ HC Waybill-ის მისამართი, მაგ. 192.168.1.20:8080</p>
+  <form id="f">
+    <input id="url" type="url" inputmode="url" autocomplete="url" autocapitalize="off" spellcheck="false" placeholder="192.168.1.20:8080" required>
+    <button id="go">შენახვა</button>
+  </form>
+  <p id="err" class="err"></p>
+</main>
+<script src="shell.js"></script>
+<script>
+  const input = document.getElementById('url')
+  const err = document.getElementById('err')
+  const go = document.getElementById('go')
+  input.value = hc.lastServer()
+  document.getElementById('f').addEventListener('submit', async (e) => {
+    e.preventDefault()
+    const url = hc.normalize(input.value)
+    if (!url) return
+    err.textContent = ''
+    go.disabled = true
+    go.textContent = 'მოწმდება…'
+    if (await hc.reachable(url)) hc.save(url)
+    else {
+      err.textContent = url + ' ვერ მოიძებნა. შეამოწმეთ მისამართი და რომ ტელეფონი იმავე ქსელშია.'
+      go.disabled = false
+      go.textContent = 'შენახვა'
+    }
+  })
+</script>
+</body>
+</html>
